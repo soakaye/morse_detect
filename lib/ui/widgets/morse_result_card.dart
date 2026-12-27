@@ -4,17 +4,21 @@ import '../../constants/app_constants.dart';
 import '../../constants/chart_constants.dart';
 import '../../constants/math_constants.dart';
 import '../../constants/ui_strings.dart';
+import '../../models/abbreviation_transform_result.dart';
 import '../../models/analysis_result.dart';
 import '../../models/morse_decode_result.dart';
 
 /// Displays detected Morse patterns alongside International and Japanese Wabun
-/// decoded text, signal telemetry badges, and copy-to-clipboard actions.
+/// decoded text, expanded sentences with abbreviation annotations, telemetry
+/// badges, and copy-to-clipboard actions.
 class MorseResultCard extends StatelessWidget {
   /// Creates a [MorseResultCard].
   const MorseResultCard({
     super.key,
     required this.result,
     required this.onCopyText,
+    this.englishExpansion,
+    this.japaneseExpansion,
   });
 
   /// Completed analysis result to present.
@@ -22,6 +26,12 @@ class MorseResultCard extends StatelessWidget {
 
   /// Callback invoked when the user copies a decoded string.
   final ValueChanged<String> onCopyText;
+
+  /// Optional expanded English sentence and matched annotations.
+  final TextExpansionResult? englishExpansion;
+
+  /// Optional expanded Japanese sentence and matched annotations.
+  final TextExpansionResult? japaneseExpansion;
 
   @override
   Widget build(BuildContext context) {
@@ -119,6 +129,56 @@ class MorseResultCard extends StatelessWidget {
                   );
                 },
               ),
+              if (englishExpansion != null ||
+                  japaneseExpansion != null) ...<Widget>[
+                const SizedBox(height: AppConstants.spacingSm),
+                LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints constraints) {
+                    final bool sideBySide =
+                        constraints.maxWidth >= AppConstants.tabletBreakpoint;
+                    final List<Widget> blocks = <Widget>[
+                      if (englishExpansion != null)
+                        _ExpansionBlock(
+                          label: UiStrings.expandedEnglishLabel,
+                          result: englishExpansion!,
+                          accentColor:
+                              const Color(ChartConstants.colorAccentEmerald),
+                          onCopy: () =>
+                              onCopyText(englishExpansion!.expandedSentence),
+                        ),
+                      if (japaneseExpansion != null)
+                        _ExpansionBlock(
+                          label: UiStrings.expandedJapaneseLabel,
+                          result: japaneseExpansion!,
+                          accentColor:
+                              const Color(ChartConstants.colorAccentAmber),
+                          onCopy: () =>
+                              onCopyText(japaneseExpansion!.expandedSentence),
+                        ),
+                    ];
+                    if (sideBySide && blocks.length == MathConstants.intTwo) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Expanded(child: blocks[0]),
+                          const SizedBox(width: AppConstants.spacingSm),
+                          Expanded(child: blocks[MathConstants.intOne]),
+                        ],
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        for (int i = 0; i < blocks.length; i++) ...<Widget>[
+                          if (i > 0)
+                            const SizedBox(height: AppConstants.spacingSm),
+                          blocks[i],
+                        ],
+                      ],
+                    );
+                  },
+                ),
+              ],
             ],
           ],
         ),
@@ -170,6 +230,90 @@ class MorseResultCard extends StatelessWidget {
               '${decode.effectiveCharGapMs.toStringAsFixed(MathConstants.decimalsOne)}${UiStrings.unitMilliseconds}',
         ),
       ],
+    );
+  }
+}
+
+class _ExpansionBlock extends StatelessWidget {
+  const _ExpansionBlock({
+    required this.label,
+    required this.result,
+    required this.accentColor,
+    required this.onCopy,
+  });
+
+  final String label;
+  final TextExpansionResult result;
+  final Color accentColor;
+  final VoidCallback onCopy;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(AppConstants.spacingSm),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(AppConstants.radiusSm),
+        border: Border.all(
+          color: theme.colorScheme.outline,
+          width: AppConstants.borderWidthThin,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  label,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: accentColor,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: onCopy,
+                icon: const Icon(Icons.copy, size: AppConstants.iconSizeSm),
+                tooltip: UiStrings.copyTooltip,
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+          SelectableText(
+            result.expandedSentence,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              height: AppConstants.lineHeightRelaxed,
+            ),
+          ),
+          const SizedBox(height: AppConstants.spacingXs),
+          if (!result.hasMatches)
+            Text(
+              UiStrings.noAbbreviationsMatched,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface
+                    .withValues(alpha: AppConstants.opacityMuted),
+              ),
+            )
+          else
+            Wrap(
+              spacing: AppConstants.spacingXxs,
+              runSpacing: AppConstants.spacingXxs,
+              children: result.matches.map((AbbreviationMatch match) {
+                return Chip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(
+                    '${match.code}${UiStrings.annotationArrow}${match.expansion}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                );
+              }).toList(growable: false),
+            ),
+        ],
+      ),
     );
   }
 }

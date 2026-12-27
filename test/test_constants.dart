@@ -64,6 +64,8 @@ abstract final class TestConstants {
   static const String constantsDirSegment = 'constants';
   static const String dartExtension = '.dart';
   static const String morseTablesFileName = 'morse_tables.dart';
+  static const String abbreviationDefaultsFileName =
+      'abbreviation_defaults.dart';
   static const String readmeFileName = 'README.md';
   static const String cjkRegexPattern =
       r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]';
@@ -74,4 +76,36 @@ abstract final class TestConstants {
   static const double manualCharGapMs = 100.0;
   static const double manualWordGapMs = 280.0;
   static const double manualContextMarginSec = 0.35;
+
+  /// Phase 2 abbreviation, encoder, and mic auto-commit test constants.
+  static const String abbrevSampleEnglish = 'TNX QTH TOKYO 73';
+  static const String abbrevExpectedEnglishSub = 'thank you';
+  static const String abbrevExpectedEnglish73 = 'best regards';
+  static const String abbrevCompressEnglishInput =
+      'Thank you very much, my location is Tokyo, best regards';
+  static const String abbrevCompressEnglishExpectedCode = 'TNX';
+  static const String abbrevSampleJapanese = 'オハ リヨ ドウゾ';
+  static const String abbrevExpectedJapaneseSub = '了解';
+  static const String abbrevCompressJapaneseInput = 'ありがとう よろしく';
+  static const String abbrevCompressJapaneseExpected = 'アリ ヨロ';
+  static const String customCode = 'ZTEST';
+  static const String customExpansion = 'custom test phrase';
+  static const String customUpdatedExpansion = 'updated custom phrase';
+  static const String customAlias = 'test alias';
+  static const String malformedJson = '{invalid json';
+  static const String encoderInputEnglish = 'SOS';
+  static const String encoderInputEnglishWords = 'CQ 73';
+  static const String encoderExpectedEnglishWords = 'CQ 73';
+  static const String encoderInputHiragana = 'がっこう';
+  static const String encoderExpectedHiraganaDecoded = 'ガツコウ';
+  static const String encoderInputPanda = 'ぱんだ';
+  static const String encoderExpectedPandaDecoded = 'パンダ';
+  static const String encoderInputArigatou = 'ありがとう';
+  static const String encoderExpectedArigatouDecoded = 'アリガトウ';
+  static const double encoderTestFreqHz = 950.0;
+  static const double encoderTestWpm = 18.0;
+  static const double micChunkDurationSec = 0.2;
+  static const double micSilenceTimeoutSec = 1.0;
+  static const String txSampleMessage = 'Thank you';
+  static const String convReplyMessage = 'CQ';
 }

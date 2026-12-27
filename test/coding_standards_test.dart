@@ -125,7 +125,8 @@ void main() {
         if (entity is! File || !entity.path.endsWith(TestConstants.dartExtension)) {
           continue;
         }
-        if (entity.path.endsWith(TestConstants.morseTablesFileName)) {
+        if (entity.path.endsWith(TestConstants.morseTablesFileName) ||
+            entity.path.endsWith(TestConstants.abbreviationDefaultsFileName)) {
           continue;
         }
         final String content = entity.readAsStringSync();

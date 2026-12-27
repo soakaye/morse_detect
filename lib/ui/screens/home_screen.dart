@@ -10,21 +10,36 @@ import '../../constants/app_constants.dart';
 import '../../constants/audio_constants.dart';
 import '../../constants/math_constants.dart';
 import '../../constants/signal_constants.dart';
+import '../../constants/transmit_constants.dart';
 import '../../constants/ui_strings.dart';
+import '../../models/abbreviation_entry.dart';
+import '../../models/abbreviation_transform_result.dart';
 import '../../models/analysis_config.dart';
 import '../../models/analysis_result.dart';
 import '../../models/audio_buffer.dart';
+import '../../models/conversation_message.dart';
+import '../../models/encoded_morse_sequence.dart';
+import '../../models/morse_language.dart';
 import '../../services/analysis_pipeline.dart';
 import '../../services/audio/audio_loader.dart';
 import '../../services/audio/audio_playback_service.dart';
 import '../../services/audio/demo_morse_synthesizer.dart';
+import '../../services/audio/mic_recorder_service.dart';
+import '../../services/audio/morse_transmitter.dart';
+import '../../services/morse/abbreviation_repository.dart';
+import '../../services/morse/abbreviation_service.dart';
+import '../../services/morse/morse_encoder.dart';
+import '../widgets/abbreviations_tab.dart';
 import '../widgets/advanced_params_panel.dart';
+import '../widgets/conversation_tab.dart';
 import '../widgets/input_source_panel.dart';
 import '../widgets/morse_result_card.dart';
 import '../widgets/pulse_timing_table.dart';
 import '../widgets/signal_charts_panel.dart';
+import '../widgets/transmit_tab.dart';
 
-/// Main responsive workbench screen for Morse audio signal detection.
+/// Main responsive 4-tab workbench for Morse signal analysis, transmission,
+/// two-way QSO conversation, and abbreviation management.
 class HomeScreen extends StatefulWidget {
   /// Creates a [HomeScreen].
   const HomeScreen({
@@ -34,6 +49,8 @@ class HomeScreen extends StatefulWidget {
     this.audioLoader,
     this.analysisPipeline,
     this.playbackService,
+    this.micRecorderService,
+    this.abbreviationRepository,
     this.initialResult,
     this.initialBuffer,
   });
@@ -53,6 +70,12 @@ class HomeScreen extends StatefulWidget {
   /// Optional injected audio playback service (useful for tests).
   final AudioPlaybackService? playbackService;
 
+  /// Optional injected microphone recorder service (useful for tests).
+  final MicRecorderService? micRecorderService;
+
+  /// Optional injected abbreviation repository (useful for tests).
+  final AbbreviationRepository? abbreviationRepository;
+
   /// Optional initial analysis result (useful for widget tests).
   final AnalysisResult? initialResult;
 
@@ -67,8 +90,12 @@ class _HomeScreenState extends State<HomeScreen> {
   late final AudioLoader _audioLoader;
   late final AnalysisPipeline _pipeline;
   late final AudioPlaybackService _playbackService;
+  late final MorseTransmitter _transmitter;
+  late final MicRecorderService _micRecorder;
+  late final AbbreviationRepository _abbreviationRepo;
   late final bool _ownsLoader;
   late final bool _ownsPlayback;
+  late final bool _ownsMic;
 
   final TextEditingController _urlController = TextEditingController();
   final TextEditingController _clipStartController = TextEditingController();
@@ -92,7 +119,9 @@ class _HomeScreenState extends State<HomeScreen> {
     text: SignalConstants.defaultWordGapMs
         .toStringAsFixed(MathConstants.decimalsZero),
   );
+  final TextEditingController _composerController = TextEditingController();
 
+  int _selectedTabIndex = TransmitConstants.tabAnalyze;
   InputSourceMode _inputMode = InputSourceMode.file;
   String? _selectedFilePath;
   String? _selectedFileLabel;
@@ -102,21 +131,44 @@ class _HomeScreenState extends State<HomeScreen> {
   AnalysisResult? _result;
   String? _errorMessage;
   bool _isBusy = false;
+
+  // Conversation tab state.
+  MorseLanguage _conversationLanguage = MorseLanguage.english;
+  bool _conversationAutoAbbrev = true;
+  bool _conversationAutoCommit = true;
+  final List<ConversationMessage> _conversationMessages =
+      <ConversationMessage>[];
+  double _micLevel = 0.0;
+  bool _isRecordingMic = false;
+  int _messageCounter = 0;
+
   PlaybackSnapshot _playbackSnapshot = const PlaybackSnapshot(
     activeTrack: PlaybackTrack.none,
     isPlaying: false,
     positionSeconds: 0.0,
   );
+  TransmitVisualState _txVisualState = TransmitVisualState.idle;
+
   StreamSubscription<PlaybackSnapshot>? _playbackSub;
+  StreamSubscription<TransmitVisualState>? _txSub;
+  StreamSubscription<double>? _micLevelSub;
+  StreamSubscription<AudioBuffer>? _micCommitSub;
 
   @override
   void initState() {
     super.initState();
     _ownsLoader = widget.audioLoader == null;
     _ownsPlayback = widget.playbackService == null;
+    _ownsMic = widget.micRecorderService == null;
+
     _audioLoader = widget.audioLoader ?? AudioLoader();
     _pipeline = widget.analysisPipeline ?? const AnalysisPipeline();
     _playbackService = widget.playbackService ?? AudioPlaybackService();
+    _transmitter = MorseTransmitter(playbackService: _playbackService);
+    _micRecorder = widget.micRecorderService ?? RecordMicRecorderService();
+    _abbreviationRepo =
+        widget.abbreviationRepository ?? AbbreviationRepository();
+
     _cachedBuffer = widget.initialBuffer;
     _result = widget.initialResult;
 
@@ -127,11 +179,53 @@ class _HomeScreenState extends State<HomeScreen> {
         });
       }
     });
+    _txSub = _transmitter.stream.listen((TransmitVisualState state) {
+      if (mounted) {
+        setState(() {
+          _txVisualState = state;
+        });
+      }
+    });
+    _micLevelSub = _micRecorder.levelStream.listen((double level) {
+      if (mounted) {
+        setState(() {
+          _micLevel = level;
+        });
+      }
+    });
+    _micCommitSub = _micRecorder.autoCommitStream.listen((AudioBuffer buffer) {
+      if (mounted) {
+        setState(() {
+          _isRecordingMic = false;
+          _micLevel = 0.0;
+        });
+        unawaited(_decodeIncomingConversationBuffer(
+          buffer,
+          ReceiveSource.microphone,
+        ));
+      }
+    });
+
+    unawaited(_loadAbbreviations());
+  }
+
+  Future<void> _loadAbbreviations() async {
+    await _abbreviationRepo.load();
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   @override
   void dispose() {
     unawaited(_playbackSub?.cancel());
+    unawaited(_txSub?.cancel());
+    unawaited(_micLevelSub?.cancel());
+    unawaited(_micCommitSub?.cancel());
+    unawaited(_transmitter.dispose());
+    if (_ownsMic) {
+      unawaited(_micRecorder.dispose());
+    }
     if (_ownsPlayback) {
       unawaited(_playbackService.dispose());
     }
@@ -148,91 +242,292 @@ class _HomeScreenState extends State<HomeScreen> {
     _dashThresholdController.dispose();
     _charGapController.dispose();
     _wordGapController.dispose();
+    _composerController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              UiStrings.appTitle,
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            Text(
-              UiStrings.appSubtitle,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface
-                    .withValues(alpha: AppConstants.opacityMuted),
-              ),
-            ),
-          ],
-        ),
-        actions: <Widget>[
-          if (_result != null)
-            IconButton(
-              onPressed: _handleExportJson,
-              icon: const Icon(Icons.data_object),
-              tooltip: UiStrings.exportJsonTooltip,
-            ),
-          IconButton(
-            onPressed: widget.onToggleTheme,
-            icon: Icon(widget.isDarkMode ? Icons.light_mode : Icons.dark_mode),
-            tooltip: UiStrings.toggleThemeTooltip,
-          ),
-          const SizedBox(width: AppConstants.spacingXs),
-        ],
-      ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: AppConstants.maxContentWidth,
-          ),
-          child: LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) {
-              final bool isDesktop =
-                  constraints.maxWidth >= AppConstants.desktopBreakpoint;
-              if (isDesktop) {
-                return Padding(
-                  padding: const EdgeInsets.all(AppConstants.spacingMd),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      SizedBox(
-                        width: AppConstants.sidebarWidth,
-                        child: SingleChildScrollView(
-                          child: _buildControlColumn(),
-                        ),
-                      ),
-                      const SizedBox(width: AppConstants.spacingMd),
-                      Expanded(
-                        child: SingleChildScrollView(
-                          child: _buildResultsColumn(theme),
-                        ),
-                      ),
-                    ],
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints rootConstraints) {
+        final bool isDesktop =
+            rootConstraints.maxWidth >= AppConstants.desktopBreakpoint;
+
+        return Scaffold(
+          appBar: AppBar(
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  UiStrings.appTitle,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
                   ),
-                );
-              }
-              return SingleChildScrollView(
-                padding: const EdgeInsets.all(AppConstants.spacingSm),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                ),
+                Text(
+                  UiStrings.appSubtitle,
+                  maxLines: AppConstants.maxLinesSingle,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface
+                        .withValues(alpha: AppConstants.opacityMuted),
+                  ),
+                ),
+              ],
+            ),
+            actions: <Widget>[
+              if (_selectedTabIndex == TransmitConstants.tabAnalyze &&
+                  _result != null)
+                IconButton(
+                  onPressed: _handleExportJson,
+                  icon: const Icon(Icons.data_object),
+                  tooltip: UiStrings.exportJsonTooltip,
+                ),
+              IconButton(
+                onPressed: widget.onToggleTheme,
+                icon: Icon(
+                  widget.isDarkMode ? Icons.light_mode : Icons.dark_mode,
+                ),
+                tooltip: UiStrings.toggleThemeTooltip,
+              ),
+              const SizedBox(width: AppConstants.spacingXs),
+            ],
+          ),
+          body: isDesktop
+              ? Row(
                   children: <Widget>[
-                    _buildControlColumn(),
-                    const SizedBox(height: AppConstants.spacingMd),
-                    _buildResultsColumn(theme),
+                    NavigationRail(
+                      selectedIndex: _selectedTabIndex,
+                      labelType: NavigationRailLabelType.all,
+                      onDestinationSelected: _handleTabChanged,
+                      destinations: const <NavigationRailDestination>[
+                        NavigationRailDestination(
+                          icon: Icon(Icons.graphic_eq_outlined),
+                          selectedIcon: Icon(Icons.graphic_eq),
+                          label: Text(UiStrings.tabAnalyze),
+                        ),
+                        NavigationRailDestination(
+                          icon: Icon(Icons.podcasts_outlined),
+                          selectedIcon: Icon(Icons.podcasts),
+                          label: Text(UiStrings.tabTransmit),
+                        ),
+                        NavigationRailDestination(
+                          icon: Icon(Icons.forum_outlined),
+                          selectedIcon: Icon(Icons.forum),
+                          label: Text(UiStrings.tabConversation),
+                        ),
+                        NavigationRailDestination(
+                          icon: Icon(Icons.menu_book_outlined),
+                          selectedIcon: Icon(Icons.menu_book),
+                          label: Text(UiStrings.tabAbbreviations),
+                        ),
+                      ],
+                    ),
+                    const VerticalDivider(
+                      width: AppConstants.borderWidthThin,
+                      thickness: AppConstants.borderWidthThin,
+                    ),
+                    Expanded(child: _buildActiveTabBody(theme)),
+                  ],
+                )
+              : _buildActiveTabBody(theme),
+          bottomNavigationBar: isDesktop
+              ? null
+              : NavigationBar(
+                  selectedIndex: _selectedTabIndex,
+                  onDestinationSelected: _handleTabChanged,
+                  destinations: const <NavigationDestination>[
+                    NavigationDestination(
+                      icon: Icon(Icons.graphic_eq_outlined),
+                      selectedIcon: Icon(Icons.graphic_eq),
+                      label: UiStrings.tabAnalyze,
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.podcasts_outlined),
+                      selectedIcon: Icon(Icons.podcasts),
+                      label: UiStrings.tabTransmit,
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.forum_outlined),
+                      selectedIcon: Icon(Icons.forum),
+                      label: UiStrings.tabConversation,
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.menu_book_outlined),
+                      selectedIcon: Icon(Icons.menu_book),
+                      label: UiStrings.tabAbbreviations,
+                    ),
+                  ],
+                ),
+        );
+      },
+    );
+  }
+
+  void _handleTabChanged(int index) {
+    setState(() {
+      _selectedTabIndex = index;
+    });
+  }
+
+  Widget _buildActiveTabBody(ThemeData theme) {
+    switch (_selectedTabIndex) {
+      case TransmitConstants.tabTransmit:
+        return TransmitTab(
+          abbreviations: _abbreviationRepo.entries,
+          visualState: _txVisualState,
+          onTransmit: _handleTransmitSequence,
+          onStopTransmit: () => unawaited(_transmitter.stop()),
+          onExportWav: (Uint8List wavBytes) => unawaited(
+            _exportBytesWithPicker(
+              bytes: wavBytes,
+              fileName: AudioConstants.transmitWavFileName,
+              mimeType: AudioConstants.wavMimeType,
+              dialogTitle: UiStrings.exportTransmitWavButton,
+            ),
+          ),
+          onCopyText: _handleCopyText,
+          onShowMessage: _showMessage,
+        );
+      case TransmitConstants.tabConversation:
+        return ConversationTab(
+          messages: _conversationMessages,
+          language: _conversationLanguage,
+          autoAbbreviate: _conversationAutoAbbrev,
+          autoCommitSilence: _conversationAutoCommit,
+          silenceTimeoutSec: TransmitConstants.defaultSilenceCommitSec,
+          isRecording: _isRecordingMic,
+          micLevel: _micLevel,
+          visualState: _txVisualState,
+          composerController: _composerController,
+          onLanguageChanged: (MorseLanguage lang) {
+            setState(() {
+              _conversationLanguage = lang;
+            });
+          },
+          onAutoAbbreviateChanged: (bool val) {
+            setState(() {
+              _conversationAutoAbbrev = val;
+            });
+          },
+          onAutoCommitChanged: (bool val) {
+            setState(() {
+              _conversationAutoCommit = val;
+            });
+          },
+          onToggleMic: () => unawaited(_handleToggleConversationMic()),
+          onReceiveFile: () => unawaited(_handleConversationReceiveFile()),
+          onSendMessage: () => unawaited(_handleConversationSend()),
+          onStopTransmit: () => unawaited(_transmitter.stop()),
+          onReplayMessage: (ConversationMessage msg) =>
+              unawaited(_handleReplayConversationMessage(msg)),
+          onInspectWaveform: (AnalysisResult rxResult) {
+            setState(() {
+              _result = rxResult;
+              _selectedTabIndex = TransmitConstants.tabAnalyze;
+            });
+          },
+          onClearHistory: () {
+            setState(() {
+              _conversationMessages.clear();
+            });
+          },
+        );
+      case TransmitConstants.tabAbbreviations:
+        return AbbreviationsTab(
+          entries: _abbreviationRepo.entries,
+          onAdd: ({
+            required MorseLanguage language,
+            required String code,
+            required String expansion,
+            required List<String> aliases,
+          }) async {
+            await _abbreviationRepo.addEntry(
+              language: language,
+              code: code,
+              expansion: expansion,
+              aliases: aliases,
+            );
+            if (mounted) {
+              setState(() {});
+              _showMessage(UiStrings.abbrevSavedNotice);
+            }
+          },
+          onUpdate: (AbbreviationEntry updated) async {
+            await _abbreviationRepo.updateEntry(updated);
+            if (mounted) {
+              setState(() {});
+              _showMessage(UiStrings.abbrevSavedNotice);
+            }
+          },
+          onDelete: (String id) async {
+            await _abbreviationRepo.deleteEntry(id);
+            if (mounted) {
+              setState(() {});
+              _showMessage(UiStrings.abbrevSavedNotice);
+            }
+          },
+          onResetDefaults: () async {
+            await _abbreviationRepo.resetToDefaults();
+            if (mounted) {
+              setState(() {});
+              _showMessage(UiStrings.abbrevResetNotice);
+            }
+          },
+          onImportJson: _handleImportAbbreviationsJson,
+          onExportJson: _handleExportAbbreviationsJson,
+        );
+      case TransmitConstants.tabAnalyze:
+      default:
+        return _buildAnalyzeTab(theme);
+    }
+  }
+
+  Widget _buildAnalyzeTab(ThemeData theme) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: AppConstants.maxContentWidth,
+        ),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final bool isDesktop =
+                constraints.maxWidth >= AppConstants.desktopBreakpoint;
+            if (isDesktop) {
+              return Padding(
+                padding: const EdgeInsets.all(AppConstants.spacingMd),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    SizedBox(
+                      width: AppConstants.sidebarWidth,
+                      child: SingleChildScrollView(
+                        child: _buildControlColumn(),
+                      ),
+                    ),
+                    const SizedBox(width: AppConstants.spacingMd),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        child: _buildResultsColumn(theme),
+                      ),
+                    ),
                   ],
                 ),
               );
-            },
-          ),
+            }
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(AppConstants.spacingSm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _buildControlColumn(),
+                  const SizedBox(height: AppConstants.spacingMd),
+                  _buildResultsColumn(theme),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );
@@ -324,11 +619,25 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
+    final List<AbbreviationEntry> activeAbbrevs = _abbreviationRepo.entries;
+    final TextExpansionResult englishExpansion = AbbreviationService.expand(
+      text: result.decodeResult.internationalGrouped,
+      language: MorseLanguage.english,
+      entries: activeAbbrevs,
+    );
+    final TextExpansionResult japaneseExpansion = AbbreviationService.expand(
+      text: result.decodeResult.wabunComposed,
+      language: MorseLanguage.japanese,
+      entries: activeAbbrevs,
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         MorseResultCard(
           result: result,
+          englishExpansion: englishExpansion,
+          japaneseExpansion: japaneseExpansion,
           onCopyText: _handleCopyText,
         ),
         const SizedBox(height: AppConstants.spacingSm),
@@ -372,6 +681,218 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Future<void> _handleTransmitSequence(EncodedMorseSequence sequence) async {
+    try {
+      await _transmitter.transmit(sequence);
+    } catch (error) {
+      _showMessage('${UiStrings.errorAudioPlaybackPrefix}$error');
+    }
+  }
+
+  Future<void> _handleToggleConversationMic() async {
+    if (_isRecordingMic) {
+      final AudioBuffer buffer = await _micRecorder.stopAndCollect();
+      if (mounted) {
+        setState(() {
+          _isRecordingMic = false;
+          _micLevel = 0.0;
+        });
+      }
+      await _decodeIncomingConversationBuffer(buffer, ReceiveSource.microphone);
+      return;
+    }
+
+    try {
+      await _transmitter.stop();
+      await _micRecorder.startListening(
+        autoCommitEnabled: _conversationAutoCommit,
+        silenceTimeoutSec: TransmitConstants.defaultSilenceCommitSec,
+      );
+      if (mounted) {
+        setState(() {
+          _isRecordingMic = true;
+        });
+      }
+    } catch (error) {
+      _showMessage('${UiStrings.errorMicCaptureFailedPrefix}$error');
+    }
+  }
+
+  Future<void> _handleConversationReceiveFile() async {
+    final List<PlatformFile> picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: AudioConstants.supportedExtensions,
+    );
+    if (picked.isEmpty) {
+      return;
+    }
+    try {
+      final PlatformFile file = picked.first;
+      final AudioBuffer buffer;
+      final String? nativePath = kIsWeb ? null : file.path;
+      if (kIsWeb || nativePath == null) {
+        final Uint8List bytes = await file.readAsBytes();
+        buffer = await _audioLoader.loadFromBytes(
+          bytes: bytes,
+          sourceLabel: file.name,
+        );
+      } else {
+        buffer = await _audioLoader.loadFromFile(filePath: nativePath);
+      }
+      await _decodeIncomingConversationBuffer(buffer, ReceiveSource.audioFile);
+    } catch (error) {
+      _showMessage(_formatError(error));
+    }
+  }
+
+  Future<void> _decodeIncomingConversationBuffer(
+    AudioBuffer buffer,
+    ReceiveSource source,
+  ) async {
+    if (buffer.samples.length < SignalConstants.minAnalysisSamples) {
+      _showMessage(UiStrings.errorMicTooShort);
+      return;
+    }
+    try {
+      final AnalysisResult rxResult = await _pipeline.analyze(
+        buffer: buffer,
+        config: _buildEffectiveConfig(),
+      );
+      final String rawDecoded =
+          _conversationLanguage == MorseLanguage.english
+              ? rxResult.decodeResult.internationalGrouped
+              : rxResult.decodeResult.wabunComposed;
+      final TextExpansionResult expansion = AbbreviationService.expand(
+        text: rawDecoded,
+        language: _conversationLanguage,
+        entries: _abbreviationRepo.entries,
+      );
+
+      _messageCounter += MathConstants.intOne;
+      final ConversationMessage message = ConversationMessage(
+        id: '${TransmitConstants.messageIdPrefix}$_messageCounter',
+        direction: MessageDirection.received,
+        language: _conversationLanguage,
+        timestamp: DateTime.now(),
+        morsePattern: rxResult.decodeResult.formattedPattern,
+        rawText: rawDecoded.isEmpty
+            ? UiStrings.noMorseDetectedMessage
+            : rawDecoded,
+        expandedSentence: expansion.expandedSentence.isEmpty
+            ? UiStrings.noMorseDetectedMessage
+            : expansion.expandedSentence,
+        annotations: expansion.matches,
+        wavBytes: rxResult.isolatedWavBytes,
+        source: source,
+        analysisResult: rxResult,
+      );
+
+      if (mounted) {
+        setState(() {
+          _conversationMessages.add(message);
+        });
+      }
+    } catch (error) {
+      _showMessage(_formatError(error));
+    }
+  }
+
+  Future<void> _handleConversationSend() async {
+    final String text = _composerController.text.trim();
+    if (text.isEmpty) {
+      _showMessage(UiStrings.errorEmptyTransmitText);
+      return;
+    }
+
+    final TextCompressionResult compression = _conversationAutoAbbrev
+        ? AbbreviationService.compress(
+            text: text,
+            language: _conversationLanguage,
+            entries: _abbreviationRepo.entries,
+          )
+        : TextCompressionResult(
+            originalText: text,
+            compressedText: text,
+            appliedMatches: const <AbbreviationMatch>[],
+          );
+
+    final EncodedMorseSequence encoded = MorseEncoder.encode(
+      text: compression.compressedText,
+      language: _conversationLanguage,
+    );
+    if (!encoded.hasPulses) {
+      _showMessage(UiStrings.errorNoEncodableSymbols);
+      return;
+    }
+
+    _messageCounter += MathConstants.intOne;
+    final ConversationMessage message = ConversationMessage(
+      id: '${TransmitConstants.messageIdPrefix}$_messageCounter',
+      direction: MessageDirection.sent,
+      language: _conversationLanguage,
+      timestamp: DateTime.now(),
+      morsePattern: encoded.formattedPattern,
+      rawText: encoded.normalizedText,
+      expandedSentence: text,
+      annotations: compression.appliedMatches,
+      wavBytes: encoded.wavBytes,
+    );
+
+    setState(() {
+      _conversationMessages.add(message);
+      _composerController.clear();
+    });
+    await _handleTransmitSequence(encoded);
+  }
+
+  Future<void> _handleReplayConversationMessage(
+    ConversationMessage message,
+  ) async {
+    final Uint8List? wavBytes = message.wavBytes;
+    if (wavBytes == null) {
+      return;
+    }
+    try {
+      await _playbackService.playBytes(
+        bytes: wavBytes,
+        track: PlaybackTrack.isolated,
+      );
+    } catch (error) {
+      _showMessage('${UiStrings.errorAudioPlaybackPrefix}$error');
+    }
+  }
+
+  Future<void> _handleImportAbbreviationsJson() async {
+    final List<PlatformFile> picked = await FilePicker.pickFiles(
+      type: FileType.any,
+    );
+    if (picked.isEmpty) {
+      return;
+    }
+    try {
+      final Uint8List bytes = await picked.first.readAsBytes();
+      final String rawJson = utf8.decode(bytes);
+      final int importedCount = await _abbreviationRepo.importJson(rawJson);
+      if (mounted) {
+        setState(() {});
+        _showMessage('${UiStrings.abbrevImportedPrefix}$importedCount');
+      }
+    } catch (error) {
+      _showMessage(_formatError(error));
+    }
+  }
+
+  Future<void> _handleExportAbbreviationsJson() async {
+    final String jsonText = _abbreviationRepo.exportJson();
+    final Uint8List bytes = Uint8List.fromList(utf8.encode(jsonText));
+    await _exportBytesWithPicker(
+      bytes: bytes,
+      fileName: AudioConstants.abbreviationsExportFileName,
+      mimeType: AudioConstants.jsonMimeType,
+      dialogTitle: UiStrings.exportAbbrevJsonButton,
     );
   }
 
@@ -609,15 +1130,12 @@ class _HomeScreenState extends State<HomeScreen> {
     if (result == null) {
       return;
     }
-    final Uri? savedUri = await FilePicker.saveFile(
-      dialogTitle: UiStrings.exportWavTooltip,
-      fileName: AudioConstants.isolatedAudioFileName,
+    await _exportBytesWithPicker(
       bytes: result.isolatedWavBytes,
+      fileName: AudioConstants.isolatedAudioFileName,
       mimeType: AudioConstants.wavMimeType,
+      dialogTitle: UiStrings.exportWavTooltip,
     );
-    if (savedUri != null) {
-      _showMessage('${UiStrings.audioExportedPrefix}${savedUri.toString()}');
-    }
   }
 
   Future<void> _handleExportJson() async {
@@ -625,16 +1143,48 @@ class _HomeScreenState extends State<HomeScreen> {
     if (result == null) {
       return;
     }
+    final List<AbbreviationEntry> activeAbbrevs = _abbreviationRepo.entries;
+    final TextExpansionResult enExp = AbbreviationService.expand(
+      text: result.decodeResult.internationalGrouped,
+      language: MorseLanguage.english,
+      entries: activeAbbrevs,
+    );
+    final TextExpansionResult jaExp = AbbreviationService.expand(
+      text: result.decodeResult.wabunComposed,
+      language: MorseLanguage.japanese,
+      entries: activeAbbrevs,
+    );
+
+    final Map<String, Object> report = Map<String, Object>.from(
+      result.toJson(),
+    )
+      ..[UiStrings.jsonKeyExpandedEnglish] = enExp.expandedSentence
+      ..[UiStrings.jsonKeyExpandedJapanese] = jaExp.expandedSentence;
+
     final JsonEncoder encoder = JsonEncoder.withIndent(
       UiStrings.space * AppConstants.jsonIndentSpaces,
     );
-    final String jsonText = encoder.convert(result.toJson());
+    final String jsonText = encoder.convert(report);
     final Uint8List bytes = Uint8List.fromList(utf8.encode(jsonText));
-    final Uri? savedUri = await FilePicker.saveFile(
-      dialogTitle: UiStrings.exportJsonTooltip,
-      fileName: AudioConstants.exportJsonFileName,
+    await _exportBytesWithPicker(
       bytes: bytes,
+      fileName: AudioConstants.exportJsonFileName,
       mimeType: AudioConstants.jsonMimeType,
+      dialogTitle: UiStrings.exportJsonTooltip,
+    );
+  }
+
+  Future<void> _exportBytesWithPicker({
+    required Uint8List bytes,
+    required String fileName,
+    required String mimeType,
+    required String dialogTitle,
+  }) async {
+    final Uri? savedUri = await FilePicker.saveFile(
+      dialogTitle: dialogTitle,
+      fileName: fileName,
+      bytes: bytes,
+      mimeType: mimeType,
     );
     if (savedUri != null) {
       _showMessage('${UiStrings.audioExportedPrefix}${savedUri.toString()}');

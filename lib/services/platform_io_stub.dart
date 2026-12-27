@@ -50,3 +50,15 @@ Future<void> runLinuxFfmpegDecodeImpl({
 Future<String> downloadYoutubeAudioToTempFileImpl(String url) async {
   throw const FormatException(UiStrings.errorWebYoutubeUnsupported);
 }
+
+final Map<String, String> _webAppDataStore = <String, String>{};
+
+/// Reads persisted text from the in-memory store on web fallback builds.
+Future<String?> readAppDataTextImpl(String fileName) async {
+  return _webAppDataStore[fileName];
+}
+
+/// Writes text to the in-memory store on web fallback builds.
+Future<void> writeAppDataTextImpl(String fileName, String content) async {
+  _webAppDataStore[fileName] = content;
+}

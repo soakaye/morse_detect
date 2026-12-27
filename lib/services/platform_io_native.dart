@@ -144,3 +144,27 @@ Future<String> downloadYoutubeAudioToTempFileImpl(String url) async {
     yt.close();
   }
 }
+
+/// Reads UTF-8 text from the application documents directory, or returns null.
+Future<String?> readAppDataTextImpl(String fileName) async {
+  final Directory docsDir = await getApplicationDocumentsDirectory();
+  final File file = File(
+    '${docsDir.path}${AudioConstants.pathSeparator}$fileName',
+  );
+  if (!await file.exists()) {
+    return null;
+  }
+  return file.readAsString();
+}
+
+/// Writes UTF-8 [content] into the application documents directory.
+Future<void> writeAppDataTextImpl(String fileName, String content) async {
+  final Directory docsDir = await getApplicationDocumentsDirectory();
+  if (!await docsDir.exists()) {
+    await docsDir.create(recursive: true);
+  }
+  final File file = File(
+    '${docsDir.path}${AudioConstants.pathSeparator}$fileName',
+  );
+  await file.writeAsString(content, flush: true);
+}

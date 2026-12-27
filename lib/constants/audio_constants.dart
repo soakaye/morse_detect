@@ -105,7 +105,12 @@ abstract final class AudioConstants {
   static const String decodedMonoWavFileName = 'decoded_mono.wav';
   static const String surroundingClipFileName = 'morse_surrounding.wav';
   static const String isolatedAudioFileName = 'morse_extracted.wav';
+  static const String transmitWavFileName = 'morse_transmit.wav';
   static const String exportJsonFileName = 'morse_analysis.json';
+  static const String abbreviationsCustomFileName = 'abbreviations_custom.json';
+  static const String abbreviationsExportFileName = 'abbreviations_export.json';
+  static const String webStorageKeyAbbreviations =
+      'morse_detect_abbreviations_v1';
   static const String pathSeparator = '/';
   static const String windowsSeparator = r'\';
 

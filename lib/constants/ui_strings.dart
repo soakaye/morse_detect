@@ -179,4 +179,118 @@ abstract final class UiStrings {
   static const String jsonKeyPulseGapMs = 'gap_ms';
   static const String jsonKeyPulseSymbol = 'symbol';
   static const String jsonKeyPulseGroupIndex = 'group_index';
+
+  /// Navigation tab labels.
+  static const String tabAnalyze = 'Analyze';
+  static const String tabTransmit = 'Transmit';
+  static const String tabConversation = 'Conversation';
+  static const String tabAbbreviations = 'Abbreviations';
+
+  /// Expanded sentence and annotation strings.
+  static const String expandedEnglishLabel = 'Expanded English Sentence';
+  static const String expandedJapaneseLabel = 'Expanded Japanese Sentence';
+  static const String annotationsPrefix = 'Expansions: ';
+  static const String annotationArrow = ' -> ';
+  static const String noAbbreviationsMatched =
+      'No abbreviations matched in this message.';
+
+  /// Transmit tab strings.
+  static const String transmitHeader = 'Morse Code Transmitter';
+  static const String languageLabel = 'Language';
+  static const String languageEnglish = 'English';
+  static const String languageJapanese = 'Japanese (Wabun)';
+  static const String autoAbbreviateLabel = 'Auto-abbreviate phrases';
+  static const String transmitInputLabel = 'Message to Transmit';
+  static const String transmitInputHintEnglish =
+      'Enter English text (e.g., Thank you, location is Tokyo, best regards)';
+  static const String transmitInputHintJapanese =
+      'Enter Japanese hiragana or katakana (e.g., ohayou yoroshiku in kana)';
+  static const String convertedCwTextLabel = 'Encoded CW Text';
+  static const String morsePreviewLabel = 'Morse Pattern Preview';
+  static const String transmitFreqLabel = 'Carrier Frequency';
+  static const String transmitWpmLabel = 'Transmit Speed';
+  static const String transmitDurationLabel = 'Duration';
+  static const String transmitButton = 'Transmit CW';
+  static const String stopTransmitButton = 'Stop TX';
+  static const String exportTransmitWavButton = 'Export CW WAV';
+  static const String lampActiveLabel = 'TX Signal Active';
+  static const String lampIdleLabel = 'TX Standby';
+  static const String unsupportedCharsPrefix = 'Skipped unsupported chars: ';
+  static const String errorEmptyTransmitText =
+      'Enter a message to encode and transmit.';
+  static const String errorNoEncodableSymbols =
+      'No encodable Morse symbols were found in the input text.';
+
+  /// Conversation tab strings.
+  static const String conversationHeader = 'Morse QSO Conversation';
+  static const String silenceAutoCommitLabel = 'Auto-commit on silence';
+  static const String clearConversationTooltip = 'Clear conversation history';
+  static const String conversationEmptyTitle = 'No messages yet';
+  static const String conversationEmptyDescription =
+      'Receive Morse from microphone or audio file, or type a reply below to encode and transmit.';
+  static const String micStartButton = 'Mic RX';
+  static const String micStopButton = 'Stop & Decode';
+  static const String fileRxButton = 'File RX';
+  static const String sendTransmitButton = 'Send TX';
+  static const String conversationComposerHint = 'Type message to send...';
+  static const String sourceBadgeMic = 'RX Mic';
+  static const String sourceBadgeFile = 'RX File';
+  static const String sourceBadgeTx = 'TX';
+  static const String replayAudioTooltip = 'Replay audio';
+  static const String inspectWaveformButton = 'Inspect Waveform';
+  static const String recordingStatusPrefix = 'Listening... Silence commit: ';
+  static const String errorMicPermissionDenied =
+      'Microphone permission is required to receive live Morse audio.';
+  static const String errorMicCaptureFailedPrefix =
+      'Microphone capture failed: ';
+  static const String errorMicTooShort =
+      'Captured microphone audio is too short to analyze.';
+
+  /// Abbreviations tab strings.
+  static const String abbreviationsHeader = 'Abbreviation Definitions';
+  static const String filterAll = 'All';
+  static const String searchAbbreviationsHint =
+      'Search code, expansion, or alias...';
+  static const String addAbbreviationButton = 'Add';
+  static const String importJsonButton = 'Import JSON';
+  static const String exportAbbrevJsonButton = 'Export JSON';
+  static const String resetAbbrevButton = 'Reset Defaults';
+  static const String editAbbreviationTitle = 'Edit Abbreviation';
+  static const String addAbbreviationTitle = 'Add Abbreviation';
+  static const String abbrevCodeLabel = 'Short Code';
+  static const String abbrevExpansionLabel = 'Full Expansion / Meaning';
+  static const String abbrevAliasesLabel = 'Reverse-Match Aliases (comma-separated)';
+  static const String saveButton = 'Save';
+  static const String cancelButton = 'Cancel';
+  static const String deleteTooltip = 'Delete entry';
+  static const String editTooltip = 'Edit entry';
+  static const String badgeDefault = 'Default';
+  static const String badgeCustom = 'Custom';
+  static const String abbrevCountPrefix = 'Entries: ';
+  static const String aliasesPrefix = 'Aliases: ';
+  static const String abbrevSavedNotice = 'Abbreviation definitions saved.';
+  static const String abbrevResetNotice =
+      'Abbreviation table restored to defaults.';
+  static const String abbrevImportedPrefix = 'Imported abbreviations: ';
+  static const String errorAbbrevRequiredFields =
+      'Both short code and full expansion are required.';
+  static const String errorAbbrevInvalidJson =
+      'Invalid abbreviation JSON file format.';
+  static const String confirmResetTitle = 'Reset Abbreviations?';
+  static const String confirmResetBody =
+      'Restore all built-in English and Japanese CW abbreviations? Custom edits will be replaced.';
+  static const String resetConfirmButton = 'Reset';
+
+  /// Abbreviation JSON persistence keys.
+  static const String jsonKeyAbbrevId = 'id';
+  static const String jsonKeyAbbrevLanguage = 'language';
+  static const String jsonKeyAbbrevCode = 'code';
+  static const String jsonKeyAbbrevExpansion = 'expansion';
+  static const String jsonKeyAbbrevAliases = 'aliases';
+  static const String jsonKeyAbbrevIsDefault = 'is_default';
+  static const String jsonKeyExpandedEnglish = 'expanded_english';
+  static const String jsonKeyExpandedJapanese = 'expanded_japanese';
+  static const String jsonKeyAbbrevVersion = 'version';
+  static const String jsonKeyAbbrevItems = 'items';
+  static const int abbrevSchemaVersion = 1;
 }

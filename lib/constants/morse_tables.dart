@@ -172,4 +172,51 @@ abstract final class MorseTables {
     'ヘ': 'ペ', // HE -> PE
     'ホ': 'ポ', // HO -> PO
   };
+
+  /// Hiragana Unicode block bounds and offset to Katakana.
+  static const int hiraganaStartCodeUnit = 0x3041;
+  static const int hiraganaEndCodeUnit = 0x3096;
+  static const int hiraganaToKatakanaOffset = 0x0060;
+
+  /// Normalizes small katakana characters to full-size Wabun equivalents.
+  static const Map<String, String> smallKanaNormalizationMap = <String, String>{
+    'ァ': 'ア', // Small A -> A
+    'ィ': 'イ', // Small I -> I
+    'ゥ': 'ウ', // Small U -> U
+    'ェ': 'エ', // Small E -> E
+    'ォ': 'オ', // Small O -> O
+    'ッ': 'ツ', // Small TSU -> TSU
+    'ャ': 'ヤ', // Small YA -> YA
+    'ュ': 'ユ', // Small YU -> YU
+    'ョ': 'ヨ', // Small YO -> YO
+    'ヮ': 'ワ', // Small WA -> WA
+  };
+
+  /// Whitespace split regex pattern for tokenization.
+  static const String whitespaceSplitPattern = r'\s+';
+
+  /// Leading and trailing punctuation pattern for English token matching.
+  static const String tokenEdgePunctuationPattern =
+      r'^([^A-Za-z0-9]*)([A-Za-z0-9/]+)([^A-Za-z0-9]*)$';
+
+  /// Regex pattern matching ASCII alphanumeric word characters.
+  static const String asciiWordCharPattern = r'[A-Za-z0-9]';
+
+  /// Regex escape pattern for building safe phrase matchers.
+  static const String regexEscapePattern = r'[.*+?^${}()|[\]\\]';
+
+  /// Comma separator for alias lists in the abbreviation editor.
+  static const String aliasSeparator = ',';
+
+  /// Comma-space display separator for alias lists.
+  static const String aliasDisplaySeparator = ', ';
+
+  /// Regex matching common punctuation separators.
+  static const String sentenceBoundaryChar = ' ';
+
+  /// Regex word-boundary assertion token.
+  static const String wordBoundaryPattern = r'\b';
+
+  /// Literal backslash escape prefix for regex escaping.
+  static const String backslashEscape = r'\';
 }

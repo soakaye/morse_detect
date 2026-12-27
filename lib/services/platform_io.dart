@@ -57,4 +57,12 @@ abstract final class PlatformIo {
   /// Downloads the best audio-only stream for a YouTube URL to a temporary file.
   static Future<String> downloadYoutubeAudioToTempFile(String url) =>
       impl.downloadYoutubeAudioToTempFileImpl(url);
+
+  /// Reads UTF-8 text from persistent app-data storage, or returns null.
+  static Future<String?> readAppDataText(String fileName) =>
+      impl.readAppDataTextImpl(fileName);
+
+  /// Writes UTF-8 [content] to persistent app-data storage under [fileName].
+  static Future<void> writeAppDataText(String fileName, String content) =>
+      impl.writeAppDataTextImpl(fileName, content);
 }
