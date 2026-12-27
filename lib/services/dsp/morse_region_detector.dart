@@ -25,7 +25,7 @@ class FreqExclusionRange {
   bool contains(double freqHz) => freqHz >= lowHz && freqHz <= highHz;
 }
 
-/// Rough sample-aligned region flagged as containing keyed Morse-like energy.
+/// Sample-aligned region containing a constant-pitch keyed Morse-like track.
 class DetectedRegion {
   /// Creates a [DetectedRegion].
   const DetectedRegion({
@@ -41,14 +41,14 @@ class DetectedRegion {
   /// Exclusive ending sample index in the full audio buffer.
   final int endSample;
 
-  /// Median detected carrier tone frequency within this region in Hertz.
+  /// Estimated constant carrier tone frequency for this track in Hertz.
   final double estimatedCarrierHz;
 
-  /// Highest narrowband peak-to-median spectral tonality score in this region.
+  /// Highest narrowband local spectral prominence observed on this track.
   final double peakTonality;
 }
 
-/// Output of the STFT multi-block Morse region scanner.
+/// Output of the 2D STFT constant-pitch Morse region scanner.
 class RegionDetectionOutput {
   /// Creates a [RegionDetectionOutput].
   const RegionDetectionOutput({
@@ -56,18 +56,19 @@ class RegionDetectionOutput {
     required this.suppressedFreqRanges,
   });
 
-  /// Chronologically ordered candidate Morse signal regions.
+  /// Chronologically ordered candidate Morse signal tracks.
   final List<DetectedRegion> regions;
 
   /// Unkeyed steady tone bands excluded during per-block carrier estimation.
   final List<FreqExclusionRange> suppressedFreqRanges;
 }
 
-/// Pure-Dart STFT scanner that locates multiple keyed Morse-like regions while
-/// rejecting broadband noise, speech/music, and steady continuous tones.
+/// Pure-Dart 2D STFT tracker that extracts constant-pitch keyed Morse tracks
+/// even when buried under louder overlapping speech, music, chords, broadband
+/// noise, transient spikes, or steady interference tones.
 abstract final class MorseRegionDetector {
-  /// Scans [samples] and returns candidate Morse blocks segmented by time gaps
-  /// and sustained carrier frequency shifts.
+  /// Scans [samples] using per-bin local spectral prominence and temporal
+  /// keying validation followed by 2D time-frequency non-maximum suppression.
   static RegionDetectionOutput detectRegions({
     required Float64List samples,
     required int sampleRateHz,
@@ -96,7 +97,7 @@ abstract final class MorseRegionDetector {
 
     final int hopSize = math.max(
       MathConstants.intOne,
-      fftSize ~/ MathConstants.intTwo,
+      fftSize ~/ SignalConstants.blockHopDivisor,
     );
     final double hopSec = hopSize / sampleRateHz;
     final double freqStep = sampleRateHz / fftSize;
@@ -132,9 +133,16 @@ abstract final class MorseRegionDetector {
     final Float64List hann = FftEngine.hannWindow(fftSize);
     final Float64List realBuf = Float64List(fftSize);
     final Float64List imagBuf = Float64List(fftSize);
-    final Float64List bandMatrix = Float64List(frameCount * bandBinCount);
+    final Float64List magMatrix = Float64List(frameCount * bandBinCount);
+    final Float64List promMatrix = Float64List(frameCount * bandBinCount);
     final Float64List frameMedians = Float64List(frameCount);
-    final List<double> sortScratch = List<double>.filled(bandBinCount, 0.0);
+    final Float64List binPeakMags = Float64List(bandBinCount);
+    final List<double> rowSortScratch = List<double>.filled(bandBinCount, 0.0);
+    final Float64List flankScratch = Float64List(
+      MathConstants.intTwo * SignalConstants.blockFlankOuterHalfBins,
+    );
+
+    double globalMaxMag = 0.0;
 
     for (int f = 0; f < frameCount; f++) {
       final int offset = f * hopSize;
@@ -150,11 +158,53 @@ abstract final class MorseRegionDetector {
         final double re = realBuf[bin];
         final double im = imagBuf[bin];
         final double mag = math.sqrt(re * re + im * im);
-        bandMatrix[rowStart + b] = mag;
-        sortScratch[b] = mag;
+        magMatrix[rowStart + b] = mag;
+        rowSortScratch[b] = mag;
+        if (mag > binPeakMags[b]) {
+          binPeakMags[b] = mag;
+        }
+        if (mag > globalMaxMag) {
+          globalMaxMag = mag;
+        }
       }
-      sortScratch.sort();
-      frameMedians[f] = sortScratch[bandBinCount ~/ MathConstants.intTwo];
+      rowSortScratch.sort();
+      frameMedians[f] = rowSortScratch[bandBinCount ~/ MathConstants.intTwo];
+
+      for (int b = 0; b < bandBinCount; b++) {
+        final int leftOuter =
+            math.max(0, b - SignalConstants.blockFlankOuterHalfBins);
+        final int leftInner =
+            b - SignalConstants.blockFlankExcludeHalfBins - MathConstants.intOne;
+        final int rightInner =
+            b + SignalConstants.blockFlankExcludeHalfBins + MathConstants.intOne;
+        final int rightOuter = math.min(
+          bandBinCount - MathConstants.intOne,
+          b + SignalConstants.blockFlankOuterHalfBins,
+        );
+
+        int flankCount = 0;
+        for (int k = leftOuter; k <= leftInner; k++) {
+          flankScratch[flankCount] = magMatrix[rowStart + k];
+          flankCount += MathConstants.intOne;
+        }
+        for (int k = rightInner; k <= rightOuter; k++) {
+          flankScratch[flankCount] = magMatrix[rowStart + k];
+          flankCount += MathConstants.intOne;
+        }
+
+        final double flankMedian = flankCount > 0
+            ? _medianInPlace(flankScratch, flankCount)
+            : frameMedians[f];
+        promMatrix[rowStart + b] =
+            magMatrix[rowStart + b] / (flankMedian + MathConstants.normEpsilon);
+      }
+    }
+
+    if (globalMaxMag <= MathConstants.normEpsilon) {
+      return const RegionDetectionOutput(
+        regions: <DetectedRegion>[],
+        suppressedFreqRanges: <FreqExclusionRange>[],
+      );
     }
 
     final List<bool> maskedBins = List<bool>.filled(bandBinCount, false);
@@ -169,7 +219,7 @@ abstract final class MorseRegionDetector {
         double sum = 0.0;
         double sumSq = 0.0;
         for (int f = 0; f < frameCount; f++) {
-          final double mag = bandMatrix[f * bandBinCount + b];
+          final double mag = magMatrix[f * bandBinCount + b];
           sum += mag;
           sumSq += mag * mag;
           final double floor =
@@ -206,163 +256,122 @@ abstract final class MorseRegionDetector {
       }
     }
 
-    final Float64List peakMags = Float64List(frameCount);
-    final Float64List peakTonality = Float64List(frameCount);
-    final Float64List peakFreqs = Float64List(frameCount);
-    double globalPeakMag = 0.0;
+    final double globalFloor =
+        globalMaxMag * SignalConstants.blockMinBinGlobalAmpRatio;
+    final List<_CandidateTrack> candidates = <_CandidateTrack>[];
+    final int bridgeMaxGapFrames = math.min(
+      SignalConstants.blockKeyingMaxDropFrames,
+      ((SignalConstants.minGapBridgeMs / MathConstants.millisecondsPerSecond) /
+              hopSec)
+          .floor(),
+    );
 
-    final List<double> bgScratch = <double>[];
-    for (int f = 0; f < frameCount; f++) {
-      final int rowStart = f * bandBinCount;
-      int bestLocalBin = MathConstants.intMinusOne;
-      double bestMag = 0.0;
-      for (int b = 0; b < bandBinCount; b++) {
-        if (maskedBins[b]) {
-          continue;
-        }
-        final double mag = bandMatrix[rowStart + b];
-        if (mag > bestMag) {
-          bestMag = mag;
-          bestLocalBin = b;
-        }
-      }
-      if (bestLocalBin < 0 || bestMag <= MathConstants.normEpsilon) {
+    for (int b = 0; b < bandBinCount; b++) {
+      if (maskedBins[b] || binPeakMags[b] < globalFloor) {
         continue;
       }
 
-      bgScratch.clear();
-      for (int b = 0; b < bandBinCount; b++) {
-        if (maskedBins[b]) {
+      final double binThreshold = math.max(
+        globalFloor,
+        binPeakMags[b] * SignalConstants.blockMinBinSelfAmpRatio,
+      );
+      final List<_FrameRun> runs = _extractBinRuns(
+        magMatrix: magMatrix,
+        promMatrix: promMatrix,
+        bandBinCount: bandBinCount,
+        frameCount: frameCount,
+        binOffset: b,
+        binThreshold: binThreshold,
+        bridgeMaxGapFrames: bridgeMaxGapFrames,
+      );
+      if (runs.isEmpty) {
+        continue;
+      }
+
+      final double binFreqHz = (minBin + b) * freqStep;
+      int groupStartIdx = 0;
+      for (int r = MathConstants.intOne; r <= runs.length; r++) {
+        final bool isBoundary = r == runs.length ||
+            ((runs[r].startFrame - runs[r - MathConstants.intOne].endFrame) *
+                    hopSec) >=
+                config.blockMinGapSec;
+        if (!isBoundary) {
           continue;
         }
-        if ((b - bestLocalBin).abs() <=
-            SignalConstants.blockPeakExcludeHalfBins) {
-          continue;
-        }
-        bgScratch.add(bandMatrix[rowStart + b]);
-      }
 
-      final double bgMedian = bgScratch.isEmpty
-          ? MathConstants.normEpsilon
-          : _medianOf(bgScratch);
-      final double ratio = bestMag / (bgMedian + MathConstants.normEpsilon);
-
-      peakMags[f] = bestMag;
-      peakTonality[f] = ratio;
-      peakFreqs[f] = (minBin + bestLocalBin) * freqStep;
-      if (ratio >= SignalConstants.blockMinTonalityRatio &&
-          bestMag > globalPeakMag) {
-        globalPeakMag = bestMag;
-      }
-    }
-
-    if (globalPeakMag <= MathConstants.normEpsilon) {
-      return RegionDetectionOutput(
-        regions: const <DetectedRegion>[],
-        suppressedFreqRanges: suppressedRanges,
-      );
-    }
-
-    final double ampThreshold =
-        globalPeakMag * SignalConstants.blockMinRelativeAmplitude;
-    final List<int> activeFrameIndices = <int>[];
-    for (int f = 0; f < frameCount; f++) {
-      if (peakTonality[f] >= SignalConstants.blockMinTonalityRatio &&
-          peakMags[f] >= ampThreshold) {
-        activeFrameIndices.add(f);
-      }
-    }
-
-    if (activeFrameIndices.length < SignalConstants.blockMinActiveFrames) {
-      return RegionDetectionOutput(
-        regions: const <DetectedRegion>[],
-        suppressedFreqRanges: suppressedRanges,
-      );
-    }
-
-    final List<DetectedRegion> regions = <DetectedRegion>[];
-    int blockStartFrame = activeFrameIndices.first;
-    int blockEndFrame = activeFrameIndices.first;
-    int blockActiveCount = MathConstants.intOne;
-    double blockPeakTonality = peakTonality[blockStartFrame];
-    final List<double> blockFreqs = <double>[peakFreqs[blockStartFrame]];
-
-    for (int idx = MathConstants.intOne;
-        idx < activeFrameIndices.length;
-        idx++) {
-      final int frameIdx = activeFrameIndices[idx];
-      final double gapSec = (frameIdx - blockEndFrame) * hopSec;
-      final double currentCarrierHz = _recentMedian(
-        blockFreqs,
-        SignalConstants.blockCarrierHistoryWindow,
-      );
-      final double nextHz = peakFreqs[frameIdx];
-
-      final bool timeSplit = gapSec >= config.blockMinGapSec;
-      bool pitchSplit = false;
-      if (!timeSplit &&
-          config.carrierFreqOverrideHz == null &&
-          gapSec >= SignalConstants.blockPitchShiftMinGapSec &&
-          (nextHz - currentCarrierHz).abs() >
-              SignalConstants.blockCarrierShiftHz) {
-        int consistentAhead = 0;
-        final int lookEnd = math.min(
-          activeFrameIndices.length,
-          idx + SignalConstants.blockMinActiveFrames,
+        final _CandidateTrack? candidate = _evaluateCandidateBlock(
+          runs: runs,
+          startRunIdx: groupStartIdx,
+          endRunIdx: r - MathConstants.intOne,
+          freqHz: binFreqHz,
+          hopSec: hopSec,
+          config: config,
         );
-        for (int look = idx; look < lookEnd; look++) {
-          if ((peakFreqs[activeFrameIndices[look]] - nextHz).abs() <=
-              SignalConstants.blockCarrierShiftHz) {
-            consistentAhead += MathConstants.intOne;
-          }
+        if (candidate != null) {
+          candidates.add(candidate);
         }
-        pitchSplit = consistentAhead >= SignalConstants.blockMinActiveFrames;
-      }
-
-      if (timeSplit || pitchSplit) {
-        if (blockActiveCount >= SignalConstants.blockMinActiveFrames) {
-          regions.add(
-            DetectedRegion(
-              startSample: blockStartFrame * hopSize,
-              endSample: math.min(
-                samples.length,
-                blockEndFrame * hopSize + fftSize,
-              ),
-              estimatedCarrierHz: _medianOf(blockFreqs),
-              peakTonality: blockPeakTonality,
-            ),
-          );
-        }
-        blockStartFrame = frameIdx;
-        blockEndFrame = frameIdx;
-        blockActiveCount = MathConstants.intOne;
-        blockPeakTonality = peakTonality[frameIdx];
-        blockFreqs
-          ..clear()
-          ..add(nextHz);
-      } else {
-        blockEndFrame = frameIdx;
-        blockActiveCount += MathConstants.intOne;
-        if (peakTonality[frameIdx] > blockPeakTonality) {
-          blockPeakTonality = peakTonality[frameIdx];
-        }
-        blockFreqs.add(nextHz);
+        groupStartIdx = r;
       }
     }
 
-    if (blockActiveCount >= SignalConstants.blockMinActiveFrames) {
-      regions.add(
-        DetectedRegion(
-          startSample: blockStartFrame * hopSize,
-          endSample: math.min(
-            samples.length,
-            blockEndFrame * hopSize + fftSize,
-          ),
-          estimatedCarrierHz: _medianOf(blockFreqs),
-          peakTonality: blockPeakTonality,
-        ),
+    if (candidates.isEmpty) {
+      return RegionDetectionOutput(
+        regions: const <DetectedRegion>[],
+        suppressedFreqRanges: suppressedRanges,
       );
     }
+
+    candidates.sort(
+      (_CandidateTrack a, _CandidateTrack b) => b.score.compareTo(a.score),
+    );
+
+    final List<_CandidateTrack> accepted = <_CandidateTrack>[];
+    for (final _CandidateTrack cand in candidates) {
+      bool suppressed = false;
+      for (final _CandidateTrack kept in accepted) {
+        final double overlapRatio = _timeOverlapRatio(cand, kept);
+        if (overlapRatio < SignalConstants.blockNmsOverlapRatio) {
+          continue;
+        }
+        final double freqDiff = (cand.freqHz - kept.freqHz).abs();
+        final double secondHarmonicDiff =
+            (cand.freqHz - MathConstants.doubleTwo * kept.freqHz).abs();
+        final double thirdHarmonicDiff =
+            (cand.freqHz - MathConstants.doubleThree * kept.freqHz).abs();
+        final double subHarmonicDiff =
+            (kept.freqHz - MathConstants.doubleTwo * cand.freqHz).abs();
+
+        if (freqDiff <= SignalConstants.blockNmsFreqToleranceHz ||
+            secondHarmonicDiff <= SignalConstants.blockNmsHarmonicToleranceHz ||
+            thirdHarmonicDiff <= SignalConstants.blockNmsHarmonicToleranceHz ||
+            subHarmonicDiff <= SignalConstants.blockNmsHarmonicToleranceHz) {
+          suppressed = true;
+          break;
+        }
+      }
+      if (!suppressed) {
+        accepted.add(cand);
+      }
+    }
+
+    accepted.sort((_CandidateTrack a, _CandidateTrack b) {
+      final int byStart = a.startFrame.compareTo(b.startFrame);
+      if (byStart != 0) {
+        return byStart;
+      }
+      return a.freqHz.compareTo(b.freqHz);
+    });
+
+    final List<DetectedRegion> regions = accepted
+        .map(
+          (_CandidateTrack c) => DetectedRegion(
+            startSample: c.startFrame * hopSize,
+            endSample: math.min(samples.length, c.endFrame * hopSize + fftSize),
+            estimatedCarrierHz: c.freqHz,
+            peakTonality: c.peakProminence,
+          ),
+        )
+        .toList(growable: false);
 
     return RegionDetectionOutput(
       regions: regions,
@@ -370,13 +379,214 @@ abstract final class MorseRegionDetector {
     );
   }
 
-  static double _medianOf(List<double> values) {
-    final List<double> sorted = List<double>.from(values)..sort();
-    return sorted[sorted.length ~/ MathConstants.intTwo];
+  static List<_FrameRun> _extractBinRuns({
+    required Float64List magMatrix,
+    required Float64List promMatrix,
+    required int bandBinCount,
+    required int frameCount,
+    required int binOffset,
+    required double binThreshold,
+    required int bridgeMaxGapFrames,
+  }) {
+    final List<_FrameRun> rawRuns = <_FrameRun>[];
+    int runStart = MathConstants.intMinusOne;
+    double excessPromSum = 0.0;
+    double peakProm = 0.0;
+    int onCount = 0;
+
+    for (int f = 0; f < frameCount; f++) {
+      final int idx = f * bandBinCount + binOffset;
+      final double prom = promMatrix[idx];
+      final bool isActive = prom >= SignalConstants.blockMinLocalProminence &&
+          magMatrix[idx] >= binThreshold;
+      if (isActive) {
+        if (runStart < 0) {
+          runStart = f;
+          excessPromSum = 0.0;
+          peakProm = 0.0;
+          onCount = 0;
+        }
+        excessPromSum += prom - SignalConstants.blockMinLocalProminence;
+        if (prom > peakProm) {
+          peakProm = prom;
+        }
+        onCount += MathConstants.intOne;
+      } else if (runStart >= 0) {
+        rawRuns.add(
+          _FrameRun(
+            startFrame: runStart,
+            endFrame: f - MathConstants.intOne,
+            onFrames: onCount,
+            excessPromSum: excessPromSum,
+            peakProm: peakProm,
+          ),
+        );
+        runStart = MathConstants.intMinusOne;
+      }
+    }
+    if (runStart >= 0) {
+      rawRuns.add(
+        _FrameRun(
+          startFrame: runStart,
+          endFrame: frameCount - MathConstants.intOne,
+          onFrames: onCount,
+          excessPromSum: excessPromSum,
+          peakProm: peakProm,
+        ),
+      );
+    }
+
+    if (bridgeMaxGapFrames <= 0 || rawRuns.length <= MathConstants.intOne) {
+      return rawRuns;
+    }
+
+    final List<_FrameRun> merged = <_FrameRun>[rawRuns.first];
+    for (int i = MathConstants.intOne; i < rawRuns.length; i++) {
+      final _FrameRun prev = merged.last;
+      final _FrameRun curr = rawRuns[i];
+      final int gapFrames = curr.startFrame - prev.endFrame - MathConstants.intOne;
+      if (gapFrames <= bridgeMaxGapFrames) {
+        merged[merged.length - MathConstants.intOne] = _FrameRun(
+          startFrame: prev.startFrame,
+          endFrame: curr.endFrame,
+          onFrames: prev.onFrames + curr.onFrames,
+          excessPromSum: prev.excessPromSum + curr.excessPromSum,
+          peakProm: math.max(prev.peakProm, curr.peakProm),
+        );
+      } else {
+        merged.add(curr);
+      }
+    }
+    return merged;
   }
 
-  static double _recentMedian(List<double> values, int window) {
-    final int start = math.max(0, values.length - window);
-    return _medianOf(values.sublist(start));
+  static _CandidateTrack? _evaluateCandidateBlock({
+    required List<_FrameRun> runs,
+    required int startRunIdx,
+    required int endRunIdx,
+    required double freqHz,
+    required double hopSec,
+    required AnalysisConfig config,
+  }) {
+    final int spanStart = runs[startRunIdx].startFrame;
+    final int spanEnd = runs[endRunIdx].endFrame;
+    final int spanFrames = spanEnd - spanStart + MathConstants.intOne;
+    int totalOnFrames = 0;
+    int validPulses = 0;
+    double excessPromSum = 0.0;
+    double peakProm = 0.0;
+    double longestRunSec = 0.0;
+
+    for (int i = startRunIdx; i <= endRunIdx; i++) {
+      final _FrameRun run = runs[i];
+      final double durSec =
+          (run.endFrame - run.startFrame + MathConstants.intOne) * hopSec;
+      final double durMs = durSec * MathConstants.millisecondsPerSecond;
+      if (durSec > longestRunSec) {
+        longestRunSec = durSec;
+      }
+      if (durMs >= config.minPulseMs &&
+          durSec <= SignalConstants.blockMaxSinglePulseSec) {
+        validPulses += MathConstants.intOne;
+      }
+      totalOnFrames += run.onFrames;
+      excessPromSum += run.excessPromSum;
+      if (run.peakProm > peakProm) {
+        peakProm = run.peakProm;
+      }
+    }
+
+    if (totalOnFrames < SignalConstants.blockMinActiveFrames ||
+        validPulses < config.blockMinPulses) {
+      return null;
+    }
+
+    final double spanSec = spanFrames * hopSec;
+    if (longestRunSec > SignalConstants.blockMaxSinglePulseSec &&
+        longestRunSec > spanSec * SignalConstants.blockSustainedDominanceRatio) {
+      return null;
+    }
+
+    final double dutyCycle = totalOnFrames / spanFrames;
+    if (dutyCycle < SignalConstants.blockMinDutyCycle ||
+        dutyCycle > SignalConstants.blockMaxDutyCycle) {
+      return null;
+    }
+
+    final double meanExcessProm =
+        excessPromSum / math.max(MathConstants.intOne, totalOnFrames);
+    final int cappedPulses =
+        math.min(validPulses, SignalConstants.blockScoreMaxPulseCap);
+    final double score = meanExcessProm *
+        math.sqrt(totalOnFrames.toDouble()) *
+        (MathConstants.doubleOne +
+            SignalConstants.blockScorePulseWeight * cappedPulses);
+
+    return _CandidateTrack(
+      freqHz: freqHz,
+      startFrame: spanStart,
+      endFrame: spanEnd,
+      peakProminence: peakProm,
+      score: score,
+    );
   }
+
+  static double _timeOverlapRatio(_CandidateTrack a, _CandidateTrack b) {
+    final int overlapStart = math.max(a.startFrame, b.startFrame);
+    final int overlapEnd = math.min(a.endFrame, b.endFrame);
+    if (overlapEnd < overlapStart) {
+      return 0.0;
+    }
+    final int overlapFrames =
+        overlapEnd - overlapStart + MathConstants.intOne;
+    final int lenA = a.endFrame - a.startFrame + MathConstants.intOne;
+    final int lenB = b.endFrame - b.startFrame + MathConstants.intOne;
+    final int minLen = math.max(MathConstants.intOne, math.min(lenA, lenB));
+    return overlapFrames / minLen;
+  }
+
+  static double _medianInPlace(Float64List buffer, int count) {
+    for (int i = MathConstants.intOne; i < count; i++) {
+      final double key = buffer[i];
+      int j = i - MathConstants.intOne;
+      while (j >= 0 && buffer[j] > key) {
+        buffer[j + MathConstants.intOne] = buffer[j];
+        j -= MathConstants.intOne;
+      }
+      buffer[j + MathConstants.intOne] = key;
+    }
+    return buffer[count ~/ MathConstants.intTwo];
+  }
+}
+
+class _FrameRun {
+  const _FrameRun({
+    required this.startFrame,
+    required this.endFrame,
+    required this.onFrames,
+    required this.excessPromSum,
+    required this.peakProm,
+  });
+
+  final int startFrame;
+  final int endFrame;
+  final int onFrames;
+  final double excessPromSum;
+  final double peakProm;
+}
+
+class _CandidateTrack {
+  const _CandidateTrack({
+    required this.freqHz,
+    required this.startFrame,
+    required this.endFrame,
+    required this.peakProminence,
+    required this.score,
+  });
+
+  final double freqHz;
+  final int startFrame;
+  final int endFrame;
+  final double peakProminence;
+  final double score;
 }

@@ -9,15 +9,23 @@ abstract final class SignalConstants {
   /// Butterworth bandpass filter design constants.
   static const int butterworthOrder = 4;
   static const int biquadSectionCount = 2;
-  static const double narrowBandpassHalfWidthHz = 65.0;
+  static const double narrowBandpassHalfWidthHz = 42.0;
   static const double wideBandpassHalfWidthHz = 180.0;
+  static const double isolatedBandpassHalfWidthHz = 75.0;
   static const double nyquistSafetyMarginHz = 50.0;
   static const int filtfiltPadMultiplier = 3;
   static const int biquadCoefficientCount = 5;
 
-  /// Envelope smoothing and isolated audio export constants.
+  /// Envelope smoothing, flank subtraction, and isolated audio constants.
   static const double envelopeSmoothWindowSec = 0.004;
+  static const double flankInnerOffsetHz = 70.0;
+  static const double flankOuterOffsetHz = 140.0;
+  static const double flankSmoothWindowSec = 0.012;
+  static const double flankSubtractionGain = 1.15;
+  static const double isolatedGateFloor = 0.12;
+  static const double isolatedGateSpan = 0.88;
   static const double isolatedAudioPeakGain = 0.7;
+  static const double carrierRefineHalfWidthHz = 65.0;
 
   /// Pulse detection defaults (matching extract_morse.py).
   static const double defaultThresholdRatio = 0.5;
@@ -27,6 +35,16 @@ abstract final class SignalConstants {
   static const double defaultDashThresholdMs = 130.0;
   static const double defaultCharGapMs = 100.0;
   static const double defaultWordGapMs = 280.0;
+
+  /// Robust percentile thresholding, Schmitt hysteresis, and dropout bridging.
+  static const double robustActiveMinRatio = 0.15;
+  static const double robustHighPercentile = 0.90;
+  static const double robustNoiseFloorPercentile = 0.20;
+  static const double robustMaxNoiseFloorRatio = 0.60;
+  static const int robustMinActiveSampleCount = 4;
+  static const int robustFloorSampleBudget = 2000;
+  static const double hysteresisLowFactor = 0.78;
+  static const double minGapBridgeMs = 10.0;
 
   /// Surrounding waveform context margin defaults in seconds.
   static const double defaultContextMarginSec = 0.5;
@@ -91,18 +109,34 @@ abstract final class SignalConstants {
   static const String demoSpaceToken = ' ';
   static const String demoWordSlashToken = '/';
 
-  /// Multi-block automatic STFT region extraction parameters.
+  /// Multi-block automatic 2D STFT constant-pitch region extraction parameters.
   static const double defaultBlockMinGapSec = 1.8;
   static const double minBlockMinGapSec = 0.5;
   static const double maxBlockMinGapSec = 10.0;
   static const int defaultBlockMinPulses = 2;
   static const int minBlockMinPulses = 1;
   static const int maxBlockMinPulses = 10;
-  static const double blockFrameTargetSec = 0.025;
+  static const double blockFrameTargetSec = 0.045;
+  static const int blockHopDivisor = 4;
   static const int blockMinFftSize = 256;
   static const int blockMaxFftSize = 2048;
   static const double blockMinTonalityRatio = 4.5;
+  static const double blockMinLocalProminence = 3.5;
+  static const int blockFlankExcludeHalfBins = 2;
+  static const int blockFlankOuterHalfBins = 9;
+  static const double blockMinBinGlobalAmpRatio = 0.03;
+  static const double blockMinBinSelfAmpRatio = 0.20;
   static const double blockMinRelativeAmplitude = 0.12;
+  static const double blockMaxSinglePulseSec = 2.5;
+  static const double blockSustainedDominanceRatio = 0.80;
+  static const double blockMinDutyCycle = 0.06;
+  static const double blockMaxDutyCycle = 0.90;
+  static const double blockNmsFreqToleranceHz = 95.0;
+  static const double blockNmsHarmonicToleranceHz = 45.0;
+  static const double blockNmsOverlapRatio = 0.45;
+  static const double blockScorePulseWeight = 0.25;
+  static const int blockScoreMaxPulseCap = 16;
+  static const int blockKeyingMaxDropFrames = 1;
   static const double blockCarrierShiftHz = 120.0;
   static const double blockPitchShiftMinGapSec = 0.35;
   static const int blockMinActiveFrames = 3;

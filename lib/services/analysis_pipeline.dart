@@ -59,6 +59,7 @@ class AnalysisPipeline {
         config: config,
         coreStartSample: region.startSample,
         coreEndSample: region.endSample,
+        hintCarrierHz: region.estimatedCarrierHz,
         excludedFreqRanges: scan.suppressedFreqRanges,
       );
       final MorseBlockResult candidate = _buildBlock(

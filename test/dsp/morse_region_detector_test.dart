@@ -222,5 +222,120 @@ void main() {
       final List<Object?> blocks = blocksRaw! as List<Object?>;
       expect(blocks.length, 2);
     });
+
+    test(
+        'extracts quieter Morse buried in louder overlapping sweeps, chords, noise, and spikes',
+        () {
+      final AudioBuffer quietMorse = SyntheticMorseGenerator.generate(
+        pattern: TestConstants.patternSos,
+        carrierHz: 1150.0,
+        dotUnitSec: TestConstants.dotUnitStandardSec,
+        leadingSilenceSec: 0.6,
+        trailingSilenceSec: 0.6,
+      );
+      final int n = quietMorse.samples.length;
+      final int sr = quietMorse.sampleRateHz;
+      final Float64List mixed = Float64List(n);
+      final math.Random rng = math.Random(TestConstants.syntheticSeed);
+
+      for (int i = 0; i < n; i++) {
+        final double t = i / sr;
+        // Quieter constant-pitch Morse (scaled down to ~0.25 peak).
+        final double morse = quietMorse.samples[i] * 0.31;
+        // Louder overlapping sweeping tone, musical triad chord, broadband noise.
+        final double sweep =
+            0.35 * math.sin(MathConstants.twoPi * (250.0 * t + 95.0 * t * t));
+        final double chord =
+            0.35 * math.sin(MathConstants.twoPi * 440.0 * t) +
+                0.28 * math.sin(MathConstants.twoPi * 554.37 * t) +
+                0.24 * math.sin(MathConstants.twoPi * 659.25 * t);
+        final double noise = 0.12 * (rng.nextDouble() * 2.0 - 1.0);
+        final double spike = (i == n ~/ 3 || i == (n * 2) ~/ 3) ? 1.8 : 0.0;
+        mixed[i] = morse + sweep + chord + noise + spike;
+      }
+
+      final AudioBuffer buf = AudioBuffer(
+        samples: mixed,
+        sampleRateHz: sr,
+        sourceLabel: 'overlap_loud_mix.wav',
+      );
+
+      final AnalysisResult result = AnalysisPipeline.runSync(
+        buffer: buf,
+        config: const AnalysisConfig(),
+      );
+
+      final bool foundSos = result.effectiveBlocks.any(
+        (block) =>
+            (block.carrierFrequencyHz - 1150.0).abs() < 20.0 &&
+            block.decodeResult.internationalGrouped ==
+                TestConstants.expectedSos,
+      );
+      expect(foundSos, isTrue,
+          reason:
+              'Blocks found: ${result.effectiveBlocks.map((b) => '${b.carrierFrequencyHz.toStringAsFixed(1)}Hz:${b.decodeResult.internationalGrouped}').toList()}');
+    });
+
+    test(
+        'separates simultaneously overlapping constant-pitch Morse at two distinct frequencies',
+        () {
+      final AudioBuffer streamA = SyntheticMorseGenerator.generate(
+        pattern: TestConstants.patternSos,
+        carrierHz: 720.0,
+        dotUnitSec: TestConstants.dotUnitStandardSec,
+        leadingSilenceSec: 0.5,
+        trailingSilenceSec: 1.0,
+      );
+      final AudioBuffer streamB = SyntheticMorseGenerator.generate(
+        pattern: TestConstants.patternHiThere,
+        carrierHz: 1180.0,
+        dotUnitSec: TestConstants.dotUnitFastSec,
+        leadingSilenceSec: 0.5,
+        trailingSilenceSec: 0.5,
+      );
+
+      final int len = math.max(streamA.samples.length, streamB.samples.length);
+      final Float64List mixed = Float64List(len);
+      final math.Random rng = math.Random(TestConstants.syntheticSeed);
+      for (int i = 0; i < len; i++) {
+        double v = 0.06 * (rng.nextDouble() * 2.0 - 1.0);
+        if (i < streamA.samples.length) {
+          v += streamA.samples[i] * 0.65;
+        }
+        if (i < streamB.samples.length) {
+          v += streamB.samples[i] * 0.65;
+        }
+        mixed[i] = v;
+      }
+
+      final AnalysisResult result = AnalysisPipeline.runSync(
+        buffer: AudioBuffer(
+          samples: mixed,
+          sampleRateHz: streamA.sampleRateHz,
+          sourceLabel: 'simultaneous_dual_morse.wav',
+        ),
+        config: const AnalysisConfig(),
+      );
+
+      final bool found720 = result.effectiveBlocks.any(
+        (block) =>
+            (block.carrierFrequencyHz - 720.0).abs() < 20.0 &&
+            block.decodeResult.internationalGrouped ==
+                TestConstants.expectedSos,
+      );
+      final bool found1180 = result.effectiveBlocks.any(
+        (block) =>
+            (block.carrierFrequencyHz - 1180.0).abs() < 20.0 &&
+            block.decodeResult.internationalGrouped ==
+                TestConstants.expectedHiThere,
+      );
+
+      expect(found720, isTrue,
+          reason:
+              'Blocks found: ${result.effectiveBlocks.map((b) => '${b.carrierFrequencyHz.toStringAsFixed(1)}Hz:${b.decodeResult.internationalGrouped}').toList()}');
+      expect(found1180, isTrue,
+          reason:
+              'Blocks found: ${result.effectiveBlocks.map((b) => '${b.carrierFrequencyHz.toStringAsFixed(1)}Hz:${b.decodeResult.internationalGrouped}').toList()}');
+    });
   });
 }

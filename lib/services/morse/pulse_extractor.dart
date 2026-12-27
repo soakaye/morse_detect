@@ -64,7 +64,87 @@ class PulseClassificationResult {
 /// Extracts ON/OFF pulses from a smoothed envelope and classifies dots, dashes,
 /// character breaks, and word breaks.
 abstract final class PulseExtractor {
-  /// Extracts raw ON/OFF intervals exceeding [thresholdRatio] of peak envelope.
+  /// Computes spike-resistant high/low hysteresis thresholds from [envelope].
+  ///
+  /// Uses the 90th percentile of active samples as the signal high reference
+  /// and the 20th percentile of the full envelope as the baseline noise floor,
+  /// preventing isolated loud clicks or overlapping bursts from crushing
+  /// legitimate Morse pulse detection.
+  static ({double highThreshold, double lowThreshold, double robustHigh})
+      computeEnvelopeThresholds({
+    required Float64List envelope,
+    required double thresholdRatio,
+  }) {
+    if (envelope.isEmpty) {
+      return (highThreshold: 0.0, lowThreshold: 0.0, robustHigh: 0.0);
+    }
+
+    double maxVal = 0.0;
+    for (int i = 0; i < envelope.length; i++) {
+      if (envelope[i] > maxVal) {
+        maxVal = envelope[i];
+      }
+    }
+    if (maxVal <= MathConstants.normEpsilon) {
+      return (highThreshold: 0.0, lowThreshold: 0.0, robustHigh: 0.0);
+    }
+
+    final int stride = math.max(
+      MathConstants.intOne,
+      envelope.length ~/ SignalConstants.robustFloorSampleBudget,
+    );
+    final double activeCutoff = maxVal * SignalConstants.robustActiveMinRatio;
+    final List<double> activeSamples = <double>[];
+    final List<double> sampledAll = <double>[];
+
+    for (int i = 0; i < envelope.length; i += stride) {
+      final double v = envelope[i];
+      sampledAll.add(v);
+      if (v > activeCutoff) {
+        activeSamples.add(v);
+      }
+    }
+
+    double robustHigh = maxVal;
+    if (activeSamples.length >= SignalConstants.robustMinActiveSampleCount) {
+      activeSamples.sort();
+      final int highIdx =
+          (activeSamples.length * SignalConstants.robustHighPercentile)
+              .floor()
+              .clamp(0, activeSamples.length - MathConstants.intOne);
+      robustHigh = activeSamples[highIdx];
+    }
+
+    double noiseFloor = 0.0;
+    if (sampledAll.isNotEmpty) {
+      sampledAll.sort();
+      final int floorIdx =
+          (sampledAll.length * SignalConstants.robustNoiseFloorPercentile)
+              .floor()
+              .clamp(0, sampledAll.length - MathConstants.intOne);
+      noiseFloor = math.min(
+        sampledAll[floorIdx],
+        robustHigh * SignalConstants.robustMaxNoiseFloorRatio,
+      );
+    }
+
+    final double span = math.max(
+      MathConstants.normEpsilon,
+      robustHigh - noiseFloor,
+    );
+    final double highThreshold = noiseFloor + span * thresholdRatio;
+    final double lowThreshold = noiseFloor +
+        span * (thresholdRatio * SignalConstants.hysteresisLowFactor);
+
+    return (
+      highThreshold: highThreshold,
+      lowThreshold: lowThreshold,
+      robustHigh: robustHigh,
+    );
+  }
+
+  /// Extracts raw ON/OFF intervals using robust percentile thresholds,
+  /// Schmitt-trigger hysteresis, and short-dropout bridging.
   static List<RawPulse> extractRawPulses({
     required Float64List envelope,
     required int sampleRateHz,
@@ -76,26 +156,27 @@ abstract final class PulseExtractor {
       return const <RawPulse>[];
     }
 
-    double peak = 0.0;
-    for (int i = 0; i < envelope.length; i++) {
-      if (envelope[i] > peak) {
-        peak = envelope[i];
-      }
-    }
-    if (peak <= MathConstants.normEpsilon) {
+    final ({double highThreshold, double lowThreshold, double robustHigh})
+        thresholds = computeEnvelopeThresholds(
+      envelope: envelope,
+      thresholdRatio: thresholdRatio,
+    );
+    if (thresholds.robustHigh <= MathConstants.normEpsilon) {
       return const <RawPulse>[];
     }
 
-    final double threshold = peak * thresholdRatio;
     final List<int> starts = <int>[];
     final List<int> ends = <int>[];
 
-    bool prevActive = envelope[0] > threshold;
+    bool prevActive = envelope[0] >= thresholds.highThreshold;
     if (prevActive) {
       starts.add(0);
     }
     for (int i = MathConstants.intOne; i < envelope.length; i++) {
-      final bool active = envelope[i] > threshold;
+      final double v = envelope[i];
+      final bool active = prevActive
+          ? v >= thresholds.lowThreshold
+          : v >= thresholds.highThreshold;
       if (active && !prevActive) {
         starts.add(i);
       } else if (!active && prevActive) {
@@ -107,13 +188,35 @@ abstract final class PulseExtractor {
       ends.add(envelope.length - MathConstants.intOne);
     }
 
-    final int pairCount = math.min(starts.length, ends.length);
+    final int rawPairCount = math.min(starts.length, ends.length);
+    if (rawPairCount == 0) {
+      return const <RawPulse>[];
+    }
+
+    final int maxBridgeGapSamples =
+        ((SignalConstants.minGapBridgeMs / MathConstants.millisecondsPerSecond) *
+                sampleRateHz)
+            .round();
+    final List<int> bridgedStarts = <int>[starts[0]];
+    final List<int> bridgedEnds = <int>[ends[0]];
+
+    for (int i = MathConstants.intOne; i < rawPairCount; i++) {
+      final int lastIdx = bridgedEnds.length - MathConstants.intOne;
+      final int gapSamples = starts[i] - bridgedEnds[lastIdx];
+      if (gapSamples < maxBridgeGapSamples) {
+        bridgedEnds[lastIdx] = ends[i];
+      } else {
+        bridgedStarts.add(starts[i]);
+        bridgedEnds.add(ends[i]);
+      }
+    }
+
     final List<RawPulse> pulses = <RawPulse>[];
     double? prevEndSec;
 
-    for (int i = 0; i < pairCount; i++) {
-      final double startSec = offsetSec + starts[i] / sampleRateHz;
-      final double endSec = offsetSec + ends[i] / sampleRateHz;
+    for (int i = 0; i < bridgedStarts.length; i++) {
+      final double startSec = offsetSec + bridgedStarts[i] / sampleRateHz;
+      final double endSec = offsetSec + bridgedEnds[i] / sampleRateHz;
       final double durationMs =
           (endSec - startSec) * MathConstants.millisecondsPerSecond;
       if (durationMs < minPulseMs) {

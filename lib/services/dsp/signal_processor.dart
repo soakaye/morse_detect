@@ -7,6 +7,7 @@ import '../../constants/ui_strings.dart';
 import '../../models/analysis_config.dart';
 import '../../models/audio_buffer.dart';
 import '../../models/waveform_plot_data.dart';
+import '../morse/pulse_extractor.dart';
 import 'butterworth_filter.dart';
 import 'fft_engine.dart';
 import 'hilbert_envelope.dart';
@@ -115,34 +116,64 @@ abstract final class SignalProcessor {
       }
     }
 
-    return peakBin * freqStep;
+    double fractionalBin = peakBin.toDouble();
+    if (peakBin > minBin && peakBin < maxBin) {
+      final double left = magnitudes[peakBin - MathConstants.intOne];
+      final double center = magnitudes[peakBin];
+      final double right = magnitudes[peakBin + MathConstants.intOne];
+      final double denom =
+          left - MathConstants.doubleTwo * center + right;
+      if (denom.abs() > MathConstants.normEpsilon) {
+        final double delta = (MathConstants.doubleHalf * (left - right) / denom)
+            .clamp(-MathConstants.doubleHalf, MathConstants.doubleHalf);
+        fractionalBin = peakBin + delta;
+      }
+    }
+
+    return fractionalBin * freqStep;
   }
 
   /// Processes a single candidate block spanning [[coreStartSample], [coreEndSample]]
-  /// by refining exact signal boundaries via narrowband Hilbert envelope before
-  /// applying [AnalysisConfig.contextMarginSec].
+  /// by locking carrier refinement near [hintCarrierHz] (when provided) and
+  /// refining exact signal boundaries via flank-subtracted Hilbert envelope.
   static ProcessedSignal processSpan({
     required AudioBuffer buffer,
     required AnalysisConfig config,
     required int coreStartSample,
     required int coreEndSample,
+    double? hintCarrierHz,
     List<FreqExclusionRange> excludedFreqRanges = const <FreqExclusionRange>[],
   }) {
     final Float64List allSamples = buffer.samples;
     final int sampleRateHz = buffer.sampleRateHz;
-    final int safeStart = math.max(0, math.min(coreStartSample, allSamples.length));
-    final int safeEnd = math.max(safeStart, math.min(coreEndSample, allSamples.length));
+    final int safeStart =
+        math.max(0, math.min(coreStartSample, allSamples.length));
+    final int safeEnd =
+        math.max(safeStart, math.min(coreEndSample, allSamples.length));
     if (safeEnd - safeStart < SignalConstants.minAnalysisSamples) {
       return process(buffer: buffer, config: config);
     }
+
+    final double searchMinHz = hintCarrierHz != null
+        ? math.max(
+            config.minCarrierHz,
+            hintCarrierHz - SignalConstants.carrierRefineHalfWidthHz,
+          )
+        : config.minCarrierHz;
+    final double searchMaxHz = hintCarrierHz != null
+        ? math.min(
+            config.maxCarrierHz,
+            hintCarrierHz + SignalConstants.carrierRefineHalfWidthHz,
+          )
+        : config.maxCarrierHz;
 
     final Float64List coreSlice = _slice(allSamples, safeStart, safeEnd);
     final double carrierHz = config.carrierFreqOverrideHz ??
         detectCarrierFrequency(
           samples: coreSlice,
           sampleRateHz: sampleRateHz,
-          minHz: config.minCarrierHz,
-          maxHz: config.maxCarrierHz,
+          minHz: searchMinHz,
+          maxHz: math.max(searchMinHz + MathConstants.doubleOne, searchMaxHz),
           excludedFreqRanges: excludedFreqRanges,
         );
 
@@ -318,14 +349,33 @@ abstract final class SignalProcessor {
       carrierHz: carrierHz,
     );
 
+    final ({double highThreshold, double lowThreshold, double robustHigh})
+        thresholds = PulseExtractor.computeEnvelopeThresholds(
+      envelope: smoothedEnvelope,
+      thresholdRatio: config.thresholdRatio,
+    );
+    final double envelopeThreshold = thresholds.highThreshold;
+    final double envRef = math.max(
+      MathConstants.normEpsilon,
+      thresholds.robustHigh,
+    );
+
     final Float64List isolatedRaw = ButterworthFilter.bandpassFiltfilt(
       signal: segment,
       sampleRateHz: sampleRateHz,
-      lowCutHz: carrierHz - SignalConstants.wideBandpassHalfWidthHz,
-      highCutHz: carrierHz + SignalConstants.wideBandpassHalfWidthHz,
+      lowCutHz: carrierHz - SignalConstants.isolatedBandpassHalfWidthHz,
+      highCutHz: carrierHz + SignalConstants.isolatedBandpassHalfWidthHz,
     );
+    final Float64List gatedIsolated = Float64List(isolatedRaw.length);
+    for (int i = 0; i < isolatedRaw.length; i++) {
+      final double normEnv =
+          (smoothedEnvelope[i] / envRef).clamp(0.0, MathConstants.doubleOne);
+      final double gate = SignalConstants.isolatedGateFloor +
+          SignalConstants.isolatedGateSpan * normEnv;
+      gatedIsolated[i] = isolatedRaw[i] * gate;
+    }
     final Float64List isolatedSamples = _normalizePeak(
-      isolatedRaw,
+      gatedIsolated,
       SignalConstants.isolatedAudioPeakGain,
     );
 
@@ -335,7 +385,6 @@ abstract final class SignalProcessor {
         envelopePeak = smoothedEnvelope[i];
       }
     }
-    final double envelopeThreshold = envelopePeak * config.thresholdRatio;
 
     final _DecimatedMinMax rawDecimated = _decimateMinMax(
       samples: segment,
@@ -405,7 +454,73 @@ abstract final class SignalProcessor {
       MathConstants.intOne,
       (SignalConstants.envelopeSmoothWindowSec * sampleRateHz).round(),
     );
-    return HilbertEnvelope.smoothMovingAverage(analyticEnvelope, smoothSamples);
+    final Float64List onEnv =
+        HilbertEnvelope.smoothMovingAverage(analyticEnvelope, smoothSamples);
+
+    final double nyquistHz = sampleRateHz / MathConstants.doubleTwo;
+    final double lowFlankLow = carrierHz - SignalConstants.flankOuterOffsetHz;
+    final double lowFlankHigh = carrierHz - SignalConstants.flankInnerOffsetHz;
+    final double highFlankLow = carrierHz + SignalConstants.flankInnerOffsetHz;
+    final double highFlankHigh = carrierHz + SignalConstants.flankOuterOffsetHz;
+
+    final bool hasLowFlank =
+        lowFlankLow >= SignalConstants.nyquistSafetyMarginHz;
+    final bool hasHighFlank =
+        highFlankHigh <= nyquistHz - SignalConstants.nyquistSafetyMarginHz;
+
+    if (!hasLowFlank && !hasHighFlank) {
+      return onEnv;
+    }
+
+    final int flankSmoothSamples = math.max(
+      MathConstants.intOne,
+      (SignalConstants.flankSmoothWindowSec * sampleRateHz).round(),
+    );
+
+    Float64List? lowEnv;
+    if (hasLowFlank) {
+      final Float64List lowFiltered = ButterworthFilter.bandpassFiltfilt(
+        signal: samples,
+        sampleRateHz: sampleRateHz,
+        lowCutHz: lowFlankLow,
+        highCutHz: lowFlankHigh,
+      );
+      lowEnv = HilbertEnvelope.smoothMovingAverage(
+        HilbertEnvelope.computeEnvelope(lowFiltered),
+        flankSmoothSamples,
+      );
+    }
+
+    Float64List? highEnv;
+    if (hasHighFlank) {
+      final Float64List highFiltered = ButterworthFilter.bandpassFiltfilt(
+        signal: samples,
+        sampleRateHz: sampleRateHz,
+        lowCutHz: highFlankLow,
+        highCutHz: highFlankHigh,
+      );
+      highEnv = HilbertEnvelope.smoothMovingAverage(
+        HilbertEnvelope.computeEnvelope(highFiltered),
+        flankSmoothSamples,
+      );
+    }
+
+    final Float64List cleaned = Float64List(onEnv.length);
+    for (int i = 0; i < onEnv.length; i++) {
+      final double flank;
+      if (lowEnv != null && highEnv != null) {
+        flank = math.min(lowEnv[i], highEnv[i]);
+      } else if (lowEnv != null) {
+        flank = lowEnv[i];
+      } else {
+        flank = highEnv![i];
+      }
+      cleaned[i] = math.max(
+        0.0,
+        onEnv[i] - SignalConstants.flankSubtractionGain * flank,
+      );
+    }
+    return cleaned;
   }
 
   static _SampleSpan _locateActiveSpan({
