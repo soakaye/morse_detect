@@ -30,7 +30,7 @@ abstract final class UiStrings {
   static const String demoSampleSourceLabelWabun = 'demo_morse_wabun.wav';
   static const String demoSampleSourceLabelSos = 'demo_morse_sos.wav';
   static const String noFileSelectedHint =
-      'Select a WAV, MP3, M4A, OGG, FLAC, or WebM audio file';
+      'Select a supported audio file (e.g., WAV, MP3, M4A, AAC, FLAC)';
   static const String urlFieldLabel = 'Audio or Media URL';
   static const String urlFieldHint = 'https://example.com/morse_sample.wav';
   static const String clipStartLabel = 'Clip Start (s)';
@@ -141,9 +141,11 @@ abstract final class UiStrings {
   static const String errorEmptyFilePath = 'Please select an audio file first.';
   static const String errorEmptyUrl = 'Please enter an audio or media URL.';
   static const String errorInvalidUrlScheme =
-      'URL must start with http:// or https://.';
+      'URL must start with https:// (or http://localhost).';
+  static const String errorHttpsRequired =
+      'Only HTTPS audio URLs are supported (HTTP is allowed only for localhost).';
   static const String errorUnsupportedFormat =
-      'Unsupported audio format. Supported extensions: WAV, MP3, M4A, AAC, OGG, FLAC, WebM.';
+      'Unsupported audio format on this platform. macOS/iOS/Windows support WAV, MP3, M4A, AAC, and FLAC; Linux supports WAV; Android/Web also support OGG, WebM, and Opus.';
   static const String errorInvalidWavHeader =
       'The input data is not a valid RIFF/WAVE audio file.';
   static const String errorUnsupportedWavEncoding =
@@ -157,8 +159,6 @@ abstract final class UiStrings {
       'Remote audio file exceeds the maximum allowed download size.';
   static const String errorNativeDecodeFailedPrefix =
       'Unable to decode compressed audio format on this platform: ';
-  static const String errorFfmpegNotFound =
-      'FFmpeg was not found to decode this compressed audio format. Install ffmpeg or provide a WAV file.';
   static const String errorYoutubeNoAudioStream =
       'No compatible audio stream was found for the provided media URL.';
   static const String errorAudioPlaybackPrefix = 'Audio playback error: ';
@@ -406,4 +406,34 @@ abstract final class UiStrings {
   static const String modelDownloadFailedPrefix =
       'Failed to download offline model: ';
   static const String modelDeleteSuccessPrefix = 'Deleted offline model: ';
+
+  /// UI modernization, confirmation, and localization strings.
+  static const String clipRangeOptionalLabel = 'Clip Range (Optional)';
+  static const String resultViewBoth = 'Both';
+  static const String sectionDetectionWindow = 'Detection Window';
+  static const String sectionFrequencyFilter = 'Frequency & Filter';
+  static const String sectionPulseTiming = 'Pulse Timing';
+  static const String pendingChangesBadge = 'Pending changes';
+  static const String conversationOptionsTooltip = 'Conversation options';
+  static const String conversationOptionsTitle = 'Conversation Options';
+  static const String onlinePrivacyNotice =
+      'Note: When offline models are not active, translation sends message text to external free REST APIs (Google Translate / MyMemory).';
+  static const String confirmClearHistoryTitle = 'Clear Conversation History?';
+  static const String confirmClearHistoryBody =
+      'This will permanently remove all messages from the current timeline.';
+  static const String clearConfirmButton = 'Clear';
+  static const String confirmDeleteAbbrevTitle = 'Delete Abbreviation?';
+  static const String confirmDeleteAbbrevBody =
+      'Remove this abbreviation definition from the list?';
+  static const String emptySearchTitle = 'No matching abbreviations';
+  static const String clearSearchButton = 'Clear search';
+  static const String wpmPresetSlow = 'Slow (12)';
+  static const String wpmPresetStandard = 'Standard (18)';
+  static const String wpmPresetFast = 'Fast (25)';
+  static const String dakutenNoteLabel =
+      'Dakuten/handakuten marks are decomposed for Wabun Morse (e.g., voiced syllables become base + mark).';
+  static const String toggleLanguageTooltip = 'Switch UI language (EN / JA)';
+  static const String seekHint = 'Tap chart to seek while playing';
+  static const String undoButton = 'Undo';
+  static const String deletedAbbrevPrefix = 'Deleted: ';
 }

@@ -24,6 +24,7 @@ class SignalChartsPanel extends StatefulWidget {
     required this.onPlayIsolated,
     required this.onStopAudio,
     required this.onExportIsolatedWav,
+    this.onSeek,
   });
 
   /// Extracted Morse block result containing plot arrays and detected pulses.
@@ -43,6 +44,9 @@ class SignalChartsPanel extends StatefulWidget {
 
   /// Exports the isolated Morse WAV clip to user-selected storage.
   final VoidCallback onExportIsolatedWav;
+
+  /// Optional callback seeking active playback to a track timestamp in seconds.
+  final ValueChanged<double>? onSeek;
 
   @override
   State<SignalChartsPanel> createState() => _SignalChartsPanelState();
@@ -125,34 +129,29 @@ class _SignalChartsPanelState extends State<SignalChartsPanel> {
                 children: <Widget>[
                   _buildInteractiveCanvas(
                     height: ChartConstants.waveformPanelHeight,
-                    painter: WaveformPainter(
-                      plotData: result.plotData,
-                      playheadSec: playheadSec,
-                      hoverTimeSec: _hoverTimeSec,
-                    ),
+                    basePainter: WaveformPainter(plotData: result.plotData),
+                    playheadSec: playheadSec,
                   ),
                   if (_showSpectrogram) ...<Widget>[
                     const SizedBox(height: AppConstants.borderWidthThin),
                     _buildInteractiveCanvas(
                       height: ChartConstants.spectrogramPanelHeight,
-                      painter: SpectrogramPainter(
+                      basePainter: SpectrogramPainter(
                         plotData: result.plotData,
                         carrierFrequencyHz: result.carrierFrequencyHz,
-                        playheadSec: playheadSec,
-                        hoverTimeSec: _hoverTimeSec,
                       ),
+                      playheadSec: playheadSec,
                     ),
                   ],
                   const SizedBox(height: AppConstants.borderWidthThin),
                   _buildInteractiveCanvas(
                     height: ChartConstants.envelopePanelHeight,
-                    painter: EnvelopePainter(
+                    basePainter: EnvelopePainter(
                       plotData: result.plotData,
                       pulses: result.pulses,
                       showPulseLabels: _showPulseLabels,
-                      playheadSec: playheadSec,
-                      hoverTimeSec: _hoverTimeSec,
                     ),
+                    playheadSec: playheadSec,
                   ),
                 ],
               ),
@@ -243,7 +242,8 @@ class _SignalChartsPanelState extends State<SignalChartsPanel> {
 
   Widget _buildInteractiveCanvas({
     required double height,
-    required CustomPainter painter,
+    required CustomPainter basePainter,
+    required double? playheadSec,
   }) {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -260,13 +260,41 @@ class _SignalChartsPanelState extends State<SignalChartsPanel> {
           child: GestureDetector(
             onTapDown: (TapDownDetails details) {
               _updateHover(details.localPosition.dx, canvasSize);
+              if (widget.onSeek != null && widget.playbackSnapshot.isPlaying) {
+                final double? targetSec = ChartDrawingUtils.xToTime(
+                  details.localPosition.dx,
+                  widget.block.plotData,
+                  canvasSize,
+                );
+                if (targetSec != null) {
+                  widget.onSeek!(
+                    targetSec - widget.block.plotData.windowStartSec,
+                  );
+                }
+              }
             },
             onHorizontalDragUpdate: (DragUpdateDetails details) {
               _updateHover(details.localPosition.dx, canvasSize);
             },
-            child: CustomPaint(
-              size: canvasSize,
-              painter: painter,
+            child: Stack(
+              children: <Widget>[
+                // Cache the static signal/spectrogram canvas independently from
+                // high-frequency playhead and crosshair overlays.
+                RepaintBoundary(
+                  child: CustomPaint(
+                    size: canvasSize,
+                    painter: basePainter,
+                  ),
+                ),
+                CustomPaint(
+                  size: canvasSize,
+                  painter: ChartOverlayPainter(
+                    plotData: widget.block.plotData,
+                    playheadSec: playheadSec,
+                    hoverTimeSec: _hoverTimeSec,
+                  ),
+                ),
+              ],
             ),
           ),
         );

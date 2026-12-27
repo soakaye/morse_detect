@@ -66,6 +66,7 @@ abstract final class TestConstants {
   static const String morseTablesFileName = 'morse_tables.dart';
   static const String abbreviationDefaultsFileName =
       'abbreviation_defaults.dart';
+  static const String uiStringsJaFileName = 'ui_strings_ja.dart';
   static const String readmeFileName = 'README.md';
   static const String cjkRegexPattern =
       r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]';

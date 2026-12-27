@@ -6,6 +6,7 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <objbase.h>
 #include <propvarutil.h>
 #include <windows.h>
 
@@ -15,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -32,13 +34,16 @@ constexpr char kErrorMsgMfStartup[] = "Failed to initialize Windows Media Founda
 constexpr char kErrorMsgOpenSource[] = "Failed to open audio file with Media Foundation.";
 constexpr char kErrorMsgConfigurePcm[] = "Failed to configure PCM audio output type.";
 constexpr char kErrorMsgWriteWav[] = "Failed to write decoded WAV output file.";
+constexpr char kErrorMsgFileTooLarge[] = "Decoded audio exceeds the 4 GB WAV file limit.";
 
 constexpr char kRiffId[] = "RIFF";
 constexpr char kWaveId[] = "WAVE";
 constexpr char kFmtId[] = "fmt ";
 constexpr char kDataId[] = "data";
 constexpr std::size_t kFourCcLength = 4;
+constexpr std::size_t kWavHeaderSize = 44;
 constexpr uint32_t kRiffOverheadBytes = 36;
+constexpr uint64_t kMaxWavDataBytes = UINT32_MAX - kRiffOverheadBytes;
 constexpr uint32_t kFmtChunkSize = 16;
 constexpr uint16_t kAudioFormatPcm = 1;
 constexpr uint16_t kMonoChannels = 1;
@@ -66,20 +71,14 @@ void WriteLittleEndian(std::ofstream& out, T value) {
   out.write(reinterpret_cast<const char*>(&value), sizeof(T));
 }
 
-bool WriteMonoWav(const std::wstring& output_path,
-                  uint32_t sample_rate,
-                  const std::vector<int16_t>& mono_samples) {
-  std::ofstream out(output_path, std::ios::binary | std::ios::trunc);
-  if (!out.is_open()) {
-    return false;
-  }
-
-  const uint32_t data_bytes =
-      static_cast<uint32_t>(mono_samples.size() * kBytesPerSample16);
+bool WriteWavHeader(std::ofstream& out,
+                    uint32_t sample_rate,
+                    uint32_t data_bytes) {
   const uint32_t riff_size = kRiffOverheadBytes + data_bytes;
   const uint32_t byte_rate = sample_rate * kBytesPerSample16;
   const uint16_t block_align = static_cast<uint16_t>(kBytesPerSample16);
 
+  out.seekp(0, std::ios::beg);
   out.write(kRiffId, kFourCcLength);
   WriteLittleEndian(out, riff_size);
   out.write(kWaveId, kFourCcLength);
@@ -93,9 +92,6 @@ bool WriteMonoWav(const std::wstring& output_path,
   WriteLittleEndian(out, kBitsPerSample16);
   out.write(kDataId, kFourCcLength);
   WriteLittleEndian(out, data_bytes);
-  if (data_bytes > 0) {
-    out.write(reinterpret_cast<const char*>(mono_samples.data()), data_bytes);
-  }
   return out.good();
 }
 
@@ -104,8 +100,14 @@ std::optional<std::string> DecodeWithMediaFoundation(
     const std::string& output_path,
     std::optional<double> start_seconds,
     std::optional<double> duration_seconds) {
+  const HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  const bool com_initialized = SUCCEEDED(com_hr);
+
   HRESULT hr = MFStartup(MF_VERSION);
   if (FAILED(hr)) {
+    if (com_initialized) {
+      CoUninitialize();
+    }
     return std::string(kErrorMsgMfStartup);
   }
 
@@ -113,6 +115,8 @@ std::optional<std::string> DecodeWithMediaFoundation(
   IMFMediaType* partial_type = nullptr;
   IMFMediaType* actual_type = nullptr;
   std::optional<std::string> error_message;
+  const std::wstring wide_output = Utf8ToWide(output_path);
+  bool wrote_file = false;
 
   do {
     const std::wstring wide_input = Utf8ToWide(input_path);
@@ -174,7 +178,16 @@ std::optional<std::string> DecodeWithMediaFoundation(
       PropVariantClear(&seek_pos);
     }
 
-    std::vector<int16_t> mono_samples;
+    std::ofstream out(wide_output, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+      error_message = std::string(kErrorMsgWriteWav);
+      break;
+    }
+    const char placeholder_header[kWavHeaderSize] = {};
+    out.write(placeholder_header, kWavHeaderSize);
+    uint64_t total_data_bytes = 0;
+
+    std::vector<int16_t> chunk_samples;
     while (true) {
       DWORD flags = 0;
       LONGLONG timestamp_hns = 0;
@@ -200,7 +213,8 @@ std::optional<std::string> DecodeWithMediaFoundation(
               const auto* pcm = reinterpret_cast<const int16_t*>(raw_bytes);
               const std::size_t total_samples = byte_len / kBytesPerSample16;
               const std::size_t frame_count = total_samples / channels;
-              mono_samples.reserve(mono_samples.size() + frame_count);
+              chunk_samples.clear();
+              chunk_samples.reserve(frame_count);
               for (std::size_t f = 0; f < frame_count; ++f) {
                 int sum = 0;
                 for (uint32_t c = 0; c < channels; ++c) {
@@ -208,7 +222,22 @@ std::optional<std::string> DecodeWithMediaFoundation(
                 }
                 const int avg = std::clamp(sum / static_cast<int>(channels),
                                            kPcm16Min, kPcm16Max);
-                mono_samples.push_back(static_cast<int16_t>(avg));
+                chunk_samples.push_back(static_cast<int16_t>(avg));
+              }
+              const uint64_t chunk_bytes =
+                  static_cast<uint64_t>(chunk_samples.size()) *
+                  kBytesPerSample16;
+              if (total_data_bytes + chunk_bytes > kMaxWavDataBytes) {
+                buffer->Unlock();
+                buffer->Release();
+                sample->Release();
+                error_message = std::string(kErrorMsgFileTooLarge);
+                break;
+              }
+              if (chunk_bytes > 0) {
+                out.write(reinterpret_cast<const char*>(chunk_samples.data()),
+                          static_cast<std::streamsize>(chunk_bytes));
+                total_data_bytes += chunk_bytes;
               }
               buffer->Unlock();
             }
@@ -216,19 +245,25 @@ std::optional<std::string> DecodeWithMediaFoundation(
           }
         }
         sample->Release();
-        if (has_end && timestamp_hns > end_hns) {
+        if (error_message.has_value() || (has_end && timestamp_hns > end_hns)) {
           break;
         }
       }
     }
 
-    const std::wstring wide_output = Utf8ToWide(output_path);
-    if (!WriteMonoWav(wide_output, sample_rate, mono_samples)) {
-      error_message = std::string(kErrorMsgWriteWav);
-      break;
+    if (!error_message.has_value()) {
+      if (!WriteWavHeader(out, sample_rate,
+                          static_cast<uint32_t>(total_data_bytes))) {
+        error_message = std::string(kErrorMsgWriteWav);
+      } else {
+        wrote_file = true;
+      }
     }
   } while (false);
 
+  if (!wrote_file) {
+    DeleteFileW(wide_output.c_str());
+  }
   if (actual_type != nullptr) {
     actual_type->Release();
   }
@@ -239,18 +274,24 @@ std::optional<std::string> DecodeWithMediaFoundation(
     reader->Release();
   }
   MFShutdown();
+  if (com_initialized) {
+    CoUninitialize();
+  }
   return error_message;
 }
 
 }  // namespace
 
-void RegisterAudioDecoderChannel(flutter::BinaryMessenger* messenger) {
-  auto channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      messenger, kChannelName, &flutter::StandardMethodCodec::GetInstance());
+std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+RegisterAudioDecoderChannel(flutter::BinaryMessenger* messenger) {
+  auto channel =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          messenger, kChannelName, &flutter::StandardMethodCodec::GetInstance());
 
   channel->SetMethodCallHandler(
       [](const flutter::MethodCall<flutter::EncodableValue>& call,
-         std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+         std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+             result) {
         if (call.method_name() != kMethodDecodeToWav) {
           result->NotImplemented();
           return;
@@ -289,16 +330,24 @@ void RegisterAudioDecoderChannel(flutter::BinaryMessenger* messenger) {
           return;
         }
 
-        const auto error = DecodeWithMediaFoundation(
-            input_path, output_path, get_double(kArgStartSeconds),
-            get_double(kArgDurationSeconds));
-        if (error.has_value()) {
-          result->Error(kErrorDecodeFailed, error.value());
-        } else {
-          result->Success();
-        }
+        const std::optional<double> start_sec = get_double(kArgStartSeconds);
+        const std::optional<double> dur_sec = get_double(kArgDurationSeconds);
+        auto shared_result = std::shared_ptr<
+            flutter::MethodResult<flutter::EncodableValue>>(std::move(result));
+
+        // Run Media Foundation decoding off the UI thread so large files
+        // never freeze the Windows message loop.
+        std::thread([input_path, output_path, start_sec, dur_sec,
+                     shared_result]() {
+          const auto error = DecodeWithMediaFoundation(
+              input_path, output_path, start_sec, dur_sec);
+          if (error.has_value()) {
+            shared_result->Error(kErrorDecodeFailed, error.value());
+          } else {
+            shared_result->Success();
+          }
+        }).detach();
       });
 
-  // Intentionally leaked for the lifetime of the Flutter window engine.
-  channel.release();
+  return channel;
 }

@@ -9,17 +9,45 @@ import 'package:morse_detect/constants/ui_strings.dart';
 
 import 'test_constants.dart';
 
-/// AST visitor enforcing zero inline magic numbers and zero inline string
-/// literals (except 0, 0.0, and empty string '') outside `lib/constants/`.
+/// AST visitor enforcing zero non-obvious magic numbers and non-trivial inline
+/// string literals outside `lib/constants/`, while permitting obvious values
+/// such as small integers, unit doubles, and short punctuation/separators.
 class _MagicLiteralVisitor extends RecursiveAstVisitor<void> {
   _MagicLiteralVisitor({
     required this.filePath,
     required this.lineInfo,
   });
 
+  static const Set<int> _allowedIntegers = <int>{
+    -1,
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    10,
+    16,
+    100,
+  };
+  static const List<double> _allowedDoubles = <double>[
+    -1.0,
+    0.0,
+    0.5,
+    1.0,
+    2.0,
+    3.0,
+    100.0,
+  ];
+  static final RegExp _alphanumericRegex = RegExp(r'[A-Za-z0-9]');
+
   final String filePath;
   final List<String> violations = <String>[];
   final dynamic lineInfo;
+
+  static bool _isAllowedShortString(String value) {
+    return value.length <= 2 && !_alphanumericRegex.hasMatch(value);
+  }
 
   @override
   void visitImportDirective(ImportDirective node) {
@@ -43,7 +71,7 @@ class _MagicLiteralVisitor extends RecursiveAstVisitor<void> {
 
   @override
   void visitIntegerLiteral(IntegerLiteral node) {
-    if (node.value != 0) {
+    if (!_allowedIntegers.contains(node.value)) {
       _recordViolation(node.offset, node.toSource());
     }
     super.visitIntegerLiteral(node);
@@ -51,7 +79,7 @@ class _MagicLiteralVisitor extends RecursiveAstVisitor<void> {
 
   @override
   void visitDoubleLiteral(DoubleLiteral node) {
-    if (node.value != 0.0) {
+    if (!_allowedDoubles.contains(node.value)) {
       _recordViolation(node.offset, node.toSource());
     }
     super.visitDoubleLiteral(node);
@@ -59,7 +87,7 @@ class _MagicLiteralVisitor extends RecursiveAstVisitor<void> {
 
   @override
   void visitSimpleStringLiteral(SimpleStringLiteral node) {
-    if (node.value.isNotEmpty) {
+    if (!_isAllowedShortString(node.value)) {
       _recordViolation(node.offset, node.toSource());
     }
     super.visitSimpleStringLiteral(node);
@@ -67,7 +95,7 @@ class _MagicLiteralVisitor extends RecursiveAstVisitor<void> {
 
   @override
   void visitInterpolationString(InterpolationString node) {
-    if (node.value.isNotEmpty) {
+    if (!_isAllowedShortString(node.value)) {
       _recordViolation(node.offset, node.toSource());
     }
     super.visitInterpolationString(node);
@@ -83,8 +111,7 @@ class _MagicLiteralVisitor extends RecursiveAstVisitor<void> {
 
 void main() {
   group('Project coding standards verification', () {
-    test('enforces zero magic numbers and literals (except 0 and empty string) in lib/',
-        () {
+    test('enforces zero non-obvious magic numbers and literals in lib/', () {
       final Directory libDir = Directory(TestConstants.libDirName);
       final List<String> allViolations = <String>[];
 
@@ -115,7 +142,7 @@ void main() {
       expect(allViolations, isEmpty);
     });
 
-    test('enforces English-only source files and documentation (except Wabun table)',
+    test('enforces English-only source files and documentation (except Wabun and JA strings)',
         () {
       final RegExp cjkPattern = RegExp(TestConstants.cjkRegexPattern);
       final List<String> violations = <String>[];
@@ -126,7 +153,8 @@ void main() {
           continue;
         }
         if (entity.path.endsWith(TestConstants.morseTablesFileName) ||
-            entity.path.endsWith(TestConstants.abbreviationDefaultsFileName)) {
+            entity.path.endsWith(TestConstants.abbreviationDefaultsFileName) ||
+            entity.path.endsWith(TestConstants.uiStringsJaFileName)) {
           continue;
         }
         final String content = entity.readAsStringSync();

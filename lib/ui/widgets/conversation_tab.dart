@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../constants/app_constants.dart';
 import '../../constants/chart_constants.dart';
-import '../../constants/math_constants.dart';
 import '../../constants/transmit_constants.dart';
 import '../../constants/translation_constants.dart';
 import '../../constants/ui_strings.dart';
@@ -14,12 +13,13 @@ import '../../models/translation_language.dart';
 import '../../models/translation_models.dart';
 import '../../services/audio/demo_morse_synthesizer.dart';
 import '../../services/audio/morse_transmitter.dart';
+import '../theme/app_l10n.dart';
 import 'signal_lamp_widget.dart';
 
 /// Two-way QSO Morse conversation tab supporting hybrid microphone RX, audio
 /// file RX, English/Japanese switching, abbreviation expansion, bidirectional
 /// multilingual translation, and CW TX.
-class ConversationTab extends StatelessWidget {
+class ConversationTab extends StatefulWidget {
   /// Creates a [ConversationTab].
   const ConversationTab({
     super.key,
@@ -169,9 +169,41 @@ class ConversationTab extends StatelessWidget {
   /// Called when the user selects a sample RX message to decode and append.
   final ValueChanged<DemoSampleOption>? onReceiveDemoSample;
 
+  @override
+  State<ConversationTab> createState() => _ConversationTabState();
+}
+
+class _ConversationTabState extends State<ConversationTab> {
+  final ScrollController _scrollController = ScrollController();
+
   bool get _isTranslationPairActive =>
-      userLanguage.isEnabled &&
-      userLanguage != TranslationLanguageX.fromMorseLanguage(language);
+      widget.userLanguage.isEnabled &&
+      widget.userLanguage !=
+          TranslationLanguageX.fromMorseLanguage(widget.language);
+
+  @override
+  void didUpdateWidget(covariant ConversationTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.messages.length > oldWidget.messages.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients) {
+          _scrollController.animateTo(
+            _scrollController.position.maxScrollExtent,
+            duration: const Duration(
+              milliseconds: TransmitConstants.chatScrollAnimationMs,
+            ),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -186,26 +218,28 @@ class ConversationTab extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              _buildToolbar(theme),
+              _buildToolbar(context, theme),
               const SizedBox(height: AppConstants.spacingXs),
-              if (isRecording || visualState.isTransmitting)
+              if (widget.isRecording || widget.visualState.isTransmitting)
                 _buildLiveStatusStrip(theme),
               Expanded(
                 child: Card(
-                  child: messages.isEmpty
-                      ? _buildEmptyState(theme)
+                  child: widget.messages.isEmpty
+                      ? _buildEmptyState(context, theme)
                       : ListView.builder(
+                          controller: _scrollController,
                           padding: const EdgeInsets.all(AppConstants.spacingSm),
-                          itemCount: messages.length,
+                          itemCount: widget.messages.length,
                           itemBuilder: (BuildContext context, int index) {
-                            final ConversationMessage msg = messages[index];
+                            final ConversationMessage msg =
+                                widget.messages[index];
                             return _MessageBubble(
                               message: msg,
-                              onReplay: () => onReplayMessage(msg),
+                              onReplay: () => widget.onReplayMessage(msg),
                               onRetryTranslate: () =>
-                                  onRetryReceiveTranslation(msg),
+                                  widget.onRetryReceiveTranslation(msg),
                               onInspect: msg.analysisResult != null
-                                  ? () => onInspectWaveform(
+                                  ? () => widget.onInspectWaveform(
                                         msg.analysisResult!,
                                         msg.analysisBlockIndex,
                                       )
@@ -216,7 +250,7 @@ class ConversationTab extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: AppConstants.spacingXs),
-              _buildComposer(theme),
+              _buildComposer(context, theme),
             ],
           ),
         ),
@@ -224,7 +258,102 @@ class ConversationTab extends StatelessWidget {
     );
   }
 
-  Widget _buildToolbar(ThemeData theme) {
+  Future<void> _openOptionsDialog(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        bool autoAbbrev = widget.autoAbbreviate;
+        bool autoCommit = widget.autoCommitSilence;
+        bool autoSend = widget.autoSendTranslatedTx;
+        return StatefulBuilder(
+          builder: (BuildContext ctx, StateSetter setDialogState) {
+            return AlertDialog(
+              title: Text(ctx.tr(UiStrings.conversationOptionsTitle)),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(ctx.tr(UiStrings.autoAbbreviateLabel)),
+                    value: autoAbbrev,
+                    onChanged: (bool val) {
+                      setDialogState(() => autoAbbrev = val);
+                      widget.onAutoAbbreviateChanged(val);
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      '${ctx.tr(UiStrings.silenceAutoCommitLabel)} (${widget.silenceTimeoutSec.toStringAsFixed(1)}${UiStrings.unitSecondsCompact})',
+                    ),
+                    value: autoCommit,
+                    onChanged: (bool val) {
+                      setDialogState(() => autoCommit = val);
+                      widget.onAutoCommitChanged(val);
+                    },
+                  ),
+                  if (widget.userLanguage.isEnabled)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(ctx.tr(UiStrings.autoSendTranslationLabel)),
+                      value: autoSend,
+                      onChanged: (bool val) {
+                        setDialogState(() => autoSend = val);
+                        widget.onAutoSendTranslatedTxChanged(val);
+                      },
+                    ),
+                  const SizedBox(height: AppConstants.spacingXs),
+                  Text(
+                    ctx.tr(UiStrings.onlinePrivacyNotice),
+                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx)
+                              .colorScheme
+                              .onSurface
+                              .withValues(alpha: AppConstants.opacityMuted),
+                        ),
+                  ),
+                ],
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text(ctx.tr(UiStrings.closeButton)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _confirmClearHistory(BuildContext context) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: Text(dialogContext.tr(UiStrings.confirmClearHistoryTitle)),
+          content: Text(dialogContext.tr(UiStrings.confirmClearHistoryBody)),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(dialogContext.tr(UiStrings.cancelButton)),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(dialogContext.tr(UiStrings.clearConfirmButton)),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed == true) {
+      widget.onClearHistory();
+    }
+  }
+
+  Widget _buildToolbar(BuildContext context, ThemeData theme) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -238,37 +367,42 @@ class ConversationTab extends StatelessWidget {
           alignment: WrapAlignment.spaceBetween,
           children: <Widget>[
             Wrap(
-              spacing: AppConstants.spacingSm,
+              spacing: AppConstants.spacingXs,
               runSpacing: AppConstants.spacingXs,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
                 SegmentedButton<MorseLanguage>(
-                  segments: const <ButtonSegment<MorseLanguage>>[
+                  segments: <ButtonSegment<MorseLanguage>>[
                     ButtonSegment<MorseLanguage>(
                       value: MorseLanguage.english,
-                      label: Text(UiStrings.languageEnglish),
+                      label: Text(context.tr(UiStrings.languageEnglish)),
                     ),
                     ButtonSegment<MorseLanguage>(
                       value: MorseLanguage.japanese,
-                      label: Text(UiStrings.languageJapanese),
+                      label: Text(context.tr(UiStrings.languageJapanese)),
                     ),
                   ],
-                  selected: <MorseLanguage>{language},
+                  selected: <MorseLanguage>{widget.language},
                   onSelectionChanged: (Set<MorseLanguage> selected) {
                     if (selected.isNotEmpty) {
-                      onLanguageChanged(selected.first);
+                      widget.onLanguageChanged(selected.first);
                     }
                   },
+                ),
+                Icon(
+                  Icons.swap_horiz,
+                  size: AppConstants.iconSizeSm,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
                 ConstrainedBox(
                   constraints: const BoxConstraints(
                     maxWidth: TranslationConstants.languageDropdownMaxWidth,
                   ),
                   child: InputDecorator(
-                    decoration: const InputDecoration(
-                      labelText: UiStrings.myLanguageLabel,
+                    decoration: InputDecoration(
+                      labelText: context.tr(UiStrings.myLanguageLabel),
                       isDense: true,
-                      contentPadding: EdgeInsets.symmetric(
+                      contentPadding: const EdgeInsets.symmetric(
                         horizontal: AppConstants.spacingXs,
                         vertical: AppConstants.spacingXxs,
                       ),
@@ -277,7 +411,7 @@ class ConversationTab extends StatelessWidget {
                       child: DropdownButton<TranslationLanguage>(
                         isExpanded: true,
                         isDense: true,
-                        value: userLanguage,
+                        value: widget.userLanguage,
                         items: TranslationLanguage.values
                             .map(
                               (TranslationLanguage lang) =>
@@ -292,7 +426,7 @@ class ConversationTab extends StatelessWidget {
                             .toList(growable: false),
                         onChanged: (TranslationLanguage? next) {
                           if (next != null) {
-                            onUserLanguageChanged(next);
+                            widget.onUserLanguageChanged(next);
                           }
                         },
                       ),
@@ -306,37 +440,26 @@ class ConversationTab extends StatelessWidget {
               runSpacing: AppConstants.spacingXxs,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
-                FilterChip(
-                  label: const Text(UiStrings.autoAbbreviateLabel),
-                  selected: autoAbbreviate,
-                  onSelected: onAutoAbbreviateChanged,
-                ),
-                FilterChip(
-                  label: Text(
-                    '${UiStrings.silenceAutoCommitLabel}${UiStrings.openParen}${silenceTimeoutSec.toStringAsFixed(MathConstants.decimalsOne)}${UiStrings.unitSecondsCompact}${UiStrings.closeParen}',
-                  ),
-                  selected: autoCommitSilence,
-                  onSelected: onAutoCommitChanged,
-                ),
-                if (userLanguage.isEnabled)
-                  FilterChip(
-                    label: const Text(UiStrings.autoSendTranslationLabel),
-                    selected: autoSendTranslatedTx,
-                    onSelected: onAutoSendTranslatedTxChanged,
-                  ),
-                if (supportsOfflineModels)
+                if (widget.supportsOfflineModels)
                   OutlinedButton.icon(
-                    onPressed: onManageOfflineModels,
+                    onPressed: widget.onManageOfflineModels,
                     icon: const Icon(
                       Icons.download_for_offline_outlined,
                       size: AppConstants.iconSizeSm,
                     ),
-                    label: const Text(UiStrings.offlineModelsButton),
+                    label: Text(context.tr(UiStrings.offlineModelsButton)),
                   ),
                 IconButton(
-                  onPressed: messages.isEmpty ? null : onClearHistory,
+                  onPressed: () => _openOptionsDialog(context),
+                  icon: const Icon(Icons.tune),
+                  tooltip: context.tr(UiStrings.conversationOptionsTooltip),
+                ),
+                IconButton(
+                  onPressed: widget.messages.isEmpty
+                      ? null
+                      : () => _confirmClearHistory(context),
                   icon: const Icon(Icons.delete_outline),
-                  tooltip: UiStrings.clearConversationTooltip,
+                  tooltip: context.tr(UiStrings.clearConversationTooltip),
                 ),
               ],
             ),
@@ -347,6 +470,8 @@ class ConversationTab extends StatelessWidget {
   }
 
   Widget _buildLiveStatusStrip(ThemeData theme) {
+    final bool isRecording = widget.isRecording;
+    final TransmitVisualState visualState = widget.visualState;
     return Padding(
       padding: const EdgeInsets.only(bottom: AppConstants.spacingXs),
       child: Card(
@@ -370,14 +495,14 @@ class ConversationTab extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        '${UiStrings.recordingStatusPrefix}${silenceTimeoutSec.toStringAsFixed(MathConstants.decimalsOne)}${UiStrings.unitSecondsCompact}',
+                        '${UiStrings.recordingStatusPrefix}${widget.silenceTimeoutSec.toStringAsFixed(1)}${UiStrings.unitSecondsCompact}',
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                       const SizedBox(height: AppConstants.spacingXxs),
                       LinearProgressIndicator(
-                        value: micLevel,
+                        value: widget.micLevel,
                         minHeight: TransmitConstants.lampProgressHeight,
                       ),
                     ],
@@ -391,8 +516,8 @@ class ConversationTab extends StatelessWidget {
                 ),
                 const SizedBox(width: AppConstants.spacingXs),
                 TextButton(
-                  onPressed: onStopTransmit,
-                  child: const Text(UiStrings.stopTransmitButton),
+                  onPressed: widget.onStopTransmit,
+                  child: Text(context.tr(UiStrings.stopTransmitButton)),
                 ),
               ],
             ],
@@ -402,7 +527,7 @@ class ConversationTab extends StatelessWidget {
     );
   }
 
-  Widget _buildEmptyState(ThemeData theme) {
+  Widget _buildEmptyState(BuildContext context, ThemeData theme) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(AppConstants.spacingLg),
@@ -416,14 +541,14 @@ class ConversationTab extends StatelessWidget {
             ),
             const SizedBox(height: AppConstants.spacingSm),
             Text(
-              UiStrings.conversationEmptyTitle,
+              context.tr(UiStrings.conversationEmptyTitle),
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: AppConstants.spacingXxs),
             Text(
-              UiStrings.conversationEmptyDescription,
+              context.tr(UiStrings.conversationEmptyDescription),
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurface
@@ -437,7 +562,7 @@ class ConversationTab extends StatelessWidget {
   }
 
   Widget _buildTxPreviewPanel(ThemeData theme) {
-    final String engineLabel = txPreviewEngine?.displayLabel ?? '';
+    final String engineLabel = widget.txPreviewEngine?.displayLabel ?? '';
     return Container(
       margin: const EdgeInsets.only(bottom: AppConstants.spacingXs),
       padding: const EdgeInsets.all(AppConstants.spacingXs),
@@ -460,7 +585,7 @@ class ConversationTab extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
                     Text(
-                      UiStrings.txPreviewLabel,
+                      context.tr(UiStrings.txPreviewLabel),
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontWeight: FontWeight.w600,
                       ),
@@ -477,19 +602,21 @@ class ConversationTab extends StatelessWidget {
                 ),
               ),
               IconButton(
-                onPressed: onClearTxPreview,
+                onPressed: widget.onClearTxPreview,
                 icon: const Icon(Icons.close, size: AppConstants.iconSizeSm),
-                tooltip: UiStrings.clearPreviewTooltip,
+                tooltip: context.tr(UiStrings.clearPreviewTooltip),
                 visualDensity: VisualDensity.compact,
               ),
             ],
           ),
-          if (isTranslatingTx)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: AppConstants.spacingXs),
+          if (widget.isTranslatingTx)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: AppConstants.spacingXs,
+              ),
               child: Row(
                 children: <Widget>[
-                  SizedBox(
+                  const SizedBox(
                     width: TranslationConstants.inlineSpinnerSize,
                     height: TranslationConstants.inlineSpinnerSize,
                     child: CircularProgressIndicator(
@@ -497,22 +624,22 @@ class ConversationTab extends StatelessWidget {
                           TranslationConstants.inlineSpinnerStrokeWidth,
                     ),
                   ),
-                  SizedBox(width: AppConstants.spacingXs),
-                  Text(UiStrings.translatingStatus),
+                  const SizedBox(width: AppConstants.spacingXs),
+                  Text(context.tr(UiStrings.translatingStatus)),
                 ],
               ),
             )
           else ...<Widget>[
             TextField(
-              controller: txPreviewController,
+              controller: widget.txPreviewController,
               minLines: TranslationConstants.txPreviewMinLines,
               maxLines: TranslationConstants.txPreviewMaxLines,
-              onChanged: onTxPreviewChanged,
+              onChanged: widget.onTxPreviewChanged,
               decoration: const InputDecoration(
                 isDense: true,
               ),
             ),
-            if (txPreviewUnencodableChars.isNotEmpty) ...<Widget>[
+            if (widget.txPreviewUnencodableChars.isNotEmpty) ...<Widget>[
               const SizedBox(height: AppConstants.spacingXxs),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -525,7 +652,7 @@ class ConversationTab extends StatelessWidget {
                   const SizedBox(width: AppConstants.spacingXxs),
                   Expanded(
                     child: Text(
-                      '${UiStrings.wabunKanjiWarningPrefix}${txPreviewUnencodableChars.join(TranslationConstants.listSeparatorCommaSpace)}',
+                      '${UiStrings.wabunKanjiWarningPrefix}${widget.txPreviewUnencodableChars.join(', ')}',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: const Color(TransmitConstants.colorLampLit),
                       ),
@@ -540,49 +667,57 @@ class ConversationTab extends StatelessWidget {
     );
   }
 
-  Widget _buildComposer(ThemeData theme) {
-    final bool needsTranslationPreview =
-        _isTranslationPairActive && !autoSendTranslatedTx && !hasTxPreview;
-    final bool showConvertKanaButton = language == MorseLanguage.japanese &&
-        !_isTranslationPairActive &&
-        !hasTxPreview;
+  Widget _buildComposer(BuildContext context, ThemeData theme) {
+    final bool needsTranslationPreview = _isTranslationPairActive &&
+        !widget.autoSendTranslatedTx &&
+        !widget.hasTxPreview;
+    final bool showConvertKanaButton =
+        widget.language == MorseLanguage.japanese &&
+            !_isTranslationPairActive &&
+            !widget.hasTxPreview;
+    final bool isRecording = widget.isRecording;
+    final bool isTranslatingTx = widget.isTranslatingTx;
+    final TransmitVisualState visualState = widget.visualState;
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(AppConstants.spacingSm),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            if (hasTxPreview || isTranslatingTx) _buildTxPreviewPanel(theme),
+            if (widget.hasTxPreview || isTranslatingTx)
+              _buildTxPreviewPanel(theme),
             Wrap(
               spacing: AppConstants.spacingXs,
               runSpacing: AppConstants.spacingXs,
               children: <Widget>[
                 FilledButton.tonalIcon(
-                  onPressed: onToggleMic,
+                  onPressed: widget.onToggleMic,
                   icon: Icon(
                     isRecording ? Icons.stop : Icons.mic,
                     size: AppConstants.iconSizeSm,
                   ),
                   label: Text(
                     isRecording
-                        ? UiStrings.micStopButton
-                        : UiStrings.micStartButton,
+                        ? context.tr(UiStrings.micStopButton)
+                        : context.tr(UiStrings.micStartButton),
                   ),
                 ),
                 OutlinedButton.icon(
-                  onPressed: isRecording ? null : onReceiveFile,
+                  onPressed: isRecording ? null : widget.onReceiveFile,
                   icon: const Icon(
                     Icons.audio_file_outlined,
                     size: AppConstants.iconSizeSm,
                   ),
-                  label: const Text(UiStrings.fileRxButton),
+                  label: Text(context.tr(UiStrings.fileRxButton)),
                 ),
-                if (demoOptions.isNotEmpty && onReceiveDemoSample != null)
+                if (widget.demoOptions.isNotEmpty &&
+                    widget.onReceiveDemoSample != null)
                   PopupMenuButton<DemoSampleOption>(
                     enabled: !isRecording,
-                    tooltip: UiStrings.sampleRxTooltip,
-                    onSelected: onReceiveDemoSample,
-                    itemBuilder: (BuildContext context) => demoOptions
+                    tooltip: context.tr(UiStrings.sampleRxTooltip),
+                    onSelected: widget.onReceiveDemoSample,
+                    itemBuilder: (BuildContext context) => widget.demoOptions
                         .map(
                           (DemoSampleOption option) =>
                               PopupMenuItem<DemoSampleOption>(
@@ -601,13 +736,14 @@ class ConversationTab extends StatelessWidget {
                           Icons.science_outlined,
                           size: AppConstants.iconSizeSm,
                         ),
-                        label: const Text(UiStrings.sampleRxButton),
+                        label: Text(context.tr(UiStrings.sampleRxButton)),
                       ),
                     ),
                   ),
                 if (showConvertKanaButton)
                   FilledButton.tonalIcon(
-                    onPressed: isTranslatingTx ? null : onTranslateTxPreview,
+                    onPressed:
+                        isTranslatingTx ? null : widget.onTranslateTxPreview,
                     icon: isTranslatingTx
                         ? const SizedBox(
                             width: TranslationConstants.inlineSpinnerSize,
@@ -623,8 +759,8 @@ class ConversationTab extends StatelessWidget {
                           ),
                     label: Text(
                       isTranslatingTx
-                          ? UiStrings.convertingToKanaStatus
-                          : UiStrings.convertToKanaButton,
+                          ? context.tr(UiStrings.convertingToKanaStatus)
+                          : context.tr(UiStrings.convertToKanaButton),
                     ),
                   ),
               ],
@@ -635,35 +771,36 @@ class ConversationTab extends StatelessWidget {
               children: <Widget>[
                 Expanded(
                   child: TextField(
-                    controller: composerController,
+                    controller: widget.composerController,
                     maxLines: TransmitConstants.chatComposerMaxLinesInt,
-                    minLines: MathConstants.intOne,
+                    minLines: 1,
                     onSubmitted: (_) {
-                      if (composerController.value.isComposingRangeValid ||
+                      if (widget.composerController.value
+                              .isComposingRangeValid ||
                           visualState.isTransmitting ||
                           isTranslatingTx) {
                         return;
                       }
                       if (needsTranslationPreview) {
-                        onTranslateTxPreview();
+                        widget.onTranslateTxPreview();
                       } else {
-                        onSendMessage();
+                        widget.onSendMessage();
                       }
                     },
-                    decoration: const InputDecoration(
-                      hintText: UiStrings.conversationComposerHint,
+                    decoration: InputDecoration(
+                      hintText: context.tr(UiStrings.conversationComposerHint),
                     ),
                   ),
                 ),
                 const SizedBox(width: AppConstants.spacingXs),
                 FilledButton.icon(
                   onPressed: visualState.isTransmitting
-                      ? onStopTransmit
+                      ? widget.onStopTransmit
                       : (isTranslatingTx
                           ? null
                           : (needsTranslationPreview
-                              ? onTranslateTxPreview
-                              : onSendMessage)),
+                              ? widget.onTranslateTxPreview
+                              : widget.onSendMessage)),
                   icon: visualState.isTransmitting
                       ? const Icon(
                           Icons.stop,
@@ -686,12 +823,12 @@ class ConversationTab extends StatelessWidget {
                             )),
                   label: Text(
                     visualState.isTransmitting
-                        ? UiStrings.stopTransmitButton
+                        ? context.tr(UiStrings.stopTransmitButton)
                         : (isTranslatingTx
-                            ? UiStrings.translatingStatus
+                            ? context.tr(UiStrings.translatingStatus)
                             : (needsTranslationPreview
-                                ? UiStrings.translateButton
-                                : UiStrings.sendTransmitButton)),
+                                ? context.tr(UiStrings.translateButton)
+                                : context.tr(UiStrings.sendTransmitButton))),
                   ),
                 ),
               ],

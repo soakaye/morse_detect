@@ -10,8 +10,6 @@ abstract final class AbbreviationService {
       RegExp(MorseTables.whitespaceSplitPattern);
   static final RegExp _edgePunctRegex =
       RegExp(MorseTables.tokenEdgePunctuationPattern);
-  static final RegExp _regexEscapeRegex =
-      RegExp(MorseTables.regexEscapePattern);
 
   /// Expands CW abbreviations inside [text] according to [language] using [entries].
   static TextExpansionResult expand({
@@ -236,7 +234,7 @@ abstract final class AbbreviationService {
         }
         final String normalizedPhrase = language == MorseLanguage.english
             ? clean.toLowerCase()
-            : normalizeJapaneseKana(clean).toUpperCase();
+            : _normalizeJapaneseMatchKey(clean);
         rules.add(
           _PhraseRule(
             phrase: normalizedPhrase,
@@ -262,7 +260,7 @@ abstract final class AbbreviationService {
     final Set<String> seenPairs = <String>{};
 
     for (final _PhraseRule rule in rules) {
-      final String escaped = _escapeRegex(rule.phrase);
+      final String escaped = RegExp.escape(rule.phrase);
       final RegExp pattern = RegExp(
         '${MorseTables.wordBoundaryPattern}$escaped${MorseTables.wordBoundaryPattern}',
         caseSensitive: false,
@@ -297,8 +295,8 @@ abstract final class AbbreviationService {
     final Set<String> seenPairs = <String>{};
 
     for (final _PhraseRule rule in rules) {
-      final String normalizedWorking =
-          normalizeJapaneseKana(working).toUpperCase();
+      // Length-preserving normalization guarantees match indices align 1:1 with `working`.
+      final String normalizedWorking = _normalizeJapaneseMatchKey(working);
       final int matchIdx = normalizedWorking.indexOf(rule.phrase);
       if (matchIdx >= 0) {
         final StringBuffer rebuilt = StringBuffer();
@@ -333,11 +331,21 @@ abstract final class AbbreviationService {
     );
   }
 
-  static String _escapeRegex(String input) {
-    return input.replaceAllMapped(
-      _regexEscapeRegex,
-      (Match match) => '${MorseTables.backslashEscape}${match.group(0)}',
-    );
+  /// Normalizes Hiragana to Katakana, small kana to full size, and ASCII a-z
+  /// to A-Z without ever changing UTF-16 string length (unlike `toUpperCase()`
+  /// on characters such as `ß`).
+  static String _normalizeJapaneseMatchKey(String input) {
+    final String kana = normalizeJapaneseKana(input);
+    final StringBuffer out = StringBuffer();
+    for (int i = 0; i < kana.length; i++) {
+      final int unit = kana.codeUnitAt(i);
+      if (unit >= MorseTables.asciiLowerA && unit <= MorseTables.asciiLowerZ) {
+        out.writeCharCode(unit - MorseTables.asciiCaseOffset);
+      } else {
+        out.writeCharCode(unit);
+      }
+    }
+    return out.toString();
   }
 }
 

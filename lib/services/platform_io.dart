@@ -59,25 +59,17 @@ abstract final class PlatformIo {
             isolatedWavBytes: isolatedWavBytes,
           );
 
-  /// Returns true when running on Linux desktop.
-  static bool get isLinuxDesktop => impl.isLinuxDesktopImpl;
+  /// Returns natively supported audio file extensions for the current platform.
+  static List<String> get supportedAudioExtensions =>
+      impl.supportedAudioExtensionsImpl;
 
-  /// Returns true when running on macOS desktop.
-  static bool get isMacOsDesktop => impl.isMacOsDesktopImpl;
+  /// Removes stale temporary session directories left by previous runs.
+  static Future<void> cleanupTempSessions() => impl.cleanupTempSessionsImpl();
 
-  /// Runs FFmpeg CLI on desktop platforms to convert compressed audio to mono WAV.
-  static Future<void> runFfmpegDecode({
-    required String inputPath,
-    required String outputPath,
-    double? startSec,
-    double? durationSec,
-  }) =>
-      impl.runFfmpegDecodeImpl(
-        inputPath: inputPath,
-        outputPath: outputPath,
-        startSec: startSec,
-        durationSec: durationSec,
-      );
+  /// Deletes the temporary session directory containing [filePath] when it
+  /// matches [AudioConstants.tempSessionPrefix].
+  static Future<void> deleteTempFileParent(String filePath) =>
+      impl.deleteTempFileParentImpl(filePath);
 
   /// Downloads the best audio-only stream for a YouTube URL to a temporary file.
   static Future<String> downloadYoutubeAudioToTempFile(String url) =>

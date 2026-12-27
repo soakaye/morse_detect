@@ -2,11 +2,11 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../constants/audio_constants.dart';
-import '../constants/math_constants.dart';
 import '../constants/ui_strings.dart';
 import '../models/audio_buffer.dart';
 
@@ -45,8 +45,7 @@ Future<String> writeTempFileImpl({
   required String fileName,
 }) async {
   final Directory sessionDir = await _createTempSessionDir();
-  final String filePath =
-      '${sessionDir.path}${AudioConstants.pathSeparator}$fileName';
+  final String filePath = p.join(sessionDir.path, fileName);
   await File(filePath).writeAsBytes(bytes, flush: true);
   return filePath;
 }
@@ -54,7 +53,7 @@ Future<String> writeTempFileImpl({
 /// Allocates a temporary mono WAV file path inside a session directory.
 Future<String> allocateTempWavPathImpl() async {
   final Directory sessionDir = await _createTempSessionDir();
-  return '${sessionDir.path}${AudioConstants.pathSeparator}${AudioConstants.decodedMonoWavFileName}';
+  return p.join(sessionDir.path, AudioConstants.decodedMonoWavFileName);
 }
 
 /// Writes surrounding and isolated WAV clips to temporary files for native playback.
@@ -63,79 +62,78 @@ Future<({String? surroundingPath, String? isolatedPath})> persistWavClipsImpl({
   required Uint8List isolatedWavBytes,
 }) async {
   final Directory sessionDir = await _createTempSessionDir();
-  final String surroundingPath =
-      '${sessionDir.path}${AudioConstants.pathSeparator}${AudioConstants.surroundingClipFileName}';
-  final String isolatedPath =
-      '${sessionDir.path}${AudioConstants.pathSeparator}${AudioConstants.isolatedAudioFileName}';
+  final String surroundingPath = p.join(
+    sessionDir.path,
+    AudioConstants.surroundingClipFileName,
+  );
+  final String isolatedPath = p.join(
+    sessionDir.path,
+    AudioConstants.isolatedAudioFileName,
+  );
   await File(surroundingPath).writeAsBytes(surroundingWavBytes, flush: true);
   await File(isolatedPath).writeAsBytes(isolatedWavBytes, flush: true);
   return (surroundingPath: surroundingPath, isolatedPath: isolatedPath);
 }
 
-/// Returns true when running on Linux desktop.
-bool get isLinuxDesktopImpl => Platform.isLinux;
+/// Returns natively supported audio file extensions for the current OS.
+List<String> get supportedAudioExtensionsImpl {
+  if (Platform.isMacOS || Platform.isIOS) {
+    return AudioConstants.appleSupportedExtensions;
+  }
+  if (Platform.isWindows) {
+    return AudioConstants.windowsSupportedExtensions;
+  }
+  if (Platform.isLinux) {
+    return AudioConstants.linuxSupportedExtensions;
+  }
+  return AudioConstants.supportedExtensions;
+}
 
-/// Returns true when running on macOS desktop.
-bool get isMacOsDesktopImpl => Platform.isMacOS;
-
-Future<ProcessResult> _runFfmpegProcess(List<String> arguments) async {
+/// Deletes stale temporary session directories created by previous runs.
+Future<void> cleanupTempSessionsImpl() async {
   try {
-    return await Process.run(AudioConstants.ffmpegExecutable, arguments);
-  } on ProcessException {
-    for (final String candidate in AudioConstants.ffmpegFallbackPaths) {
-      if (!await File(candidate).exists()) {
+    final Directory baseTemp = await getTemporaryDirectory();
+    if (!await baseTemp.exists()) {
+      return;
+    }
+    await for (final FileSystemEntity entity in baseTemp.list()) {
+      if (entity is! Directory) {
         continue;
       }
-      try {
-        return await Process.run(candidate, arguments);
-      } on ProcessException {
-        continue;
+      if (p.basename(entity.path).startsWith(AudioConstants.tempSessionPrefix)) {
+        try {
+          await entity.delete(recursive: true);
+        } catch (_) {
+          // Ignore locked or already-removed temp session directories.
+        }
       }
     }
-    throw const FormatException(UiStrings.errorFfmpegNotFound);
+  } catch (_) {
+    // Ignore errors when temp storage is unavailable.
   }
 }
 
-/// Invokes FFmpeg CLI on desktop platforms to decode compressed audio to mono WAV.
-Future<void> runFfmpegDecodeImpl({
-  required String inputPath,
-  required String outputPath,
-  double? startSec,
-  double? durationSec,
-}) async {
-  final List<String> arguments = <String>[
-    AudioConstants.ffmpegOverwriteFlag,
-    AudioConstants.ffmpegInputFlag,
-    inputPath,
-  ];
-  if (startSec != null && startSec > 0.0) {
-    arguments.add(AudioConstants.ffmpegStartFlag);
-    arguments.add(startSec.toStringAsFixed(MathConstants.decimalsThree));
-  }
-  if (durationSec != null && durationSec > 0.0) {
-    arguments.add(AudioConstants.ffmpegDurationFlag);
-    arguments.add(durationSec.toStringAsFixed(MathConstants.decimalsThree));
-  }
-  arguments.addAll(<String>[
-    AudioConstants.ffmpegChannelsFlag,
-    AudioConstants.ffmpegMonoChannelArg,
-    AudioConstants.ffmpegAudioCodecFlag,
-    AudioConstants.ffmpegPcm16Codec,
-    outputPath,
-  ]);
-
-  final ProcessResult result = await _runFfmpegProcess(arguments);
-  if (result.exitCode != AudioConstants.processSuccessExitCode) {
-    final String stderrText = result.stderr.toString().trim();
-    throw FormatException(
-      '${UiStrings.errorNativeDecodeFailedPrefix}$stderrText',
-    );
+/// Deletes the parent session directory of [filePath] if it starts with
+/// [AudioConstants.tempSessionPrefix].
+Future<void> deleteTempFileParentImpl(String filePath) async {
+  try {
+    final String parentPath = p.dirname(filePath);
+    if (!p.basename(parentPath).startsWith(AudioConstants.tempSessionPrefix)) {
+      return;
+    }
+    final Directory parentDir = Directory(parentPath);
+    if (await parentDir.exists()) {
+      await parentDir.delete(recursive: true);
+    }
+  } catch (_) {
+    // Ignore cleanup errors for temporary files.
   }
 }
 
-/// Downloads the highest-bitrate audio-only stream from a YouTube URL to disk.
+/// Downloads the best natively compatible audio-only stream from a YouTube URL.
 Future<String> downloadYoutubeAudioToTempFileImpl(String url) async {
   final YoutubeExplode yt = YoutubeExplode();
+  Directory? workDir;
   try {
     final StreamManifest manifest =
         await yt.videos.streamsClient.getManifest(url);
@@ -144,11 +142,28 @@ Future<String> downloadYoutubeAudioToTempFileImpl(String url) async {
       throw const FormatException(UiStrings.errorYoutubeNoAudioStream);
     }
 
-    final AudioOnlyStreamInfo bestStream = streams.withHighestBitrate();
-    final Directory workDir = await _createTempSessionDir();
-    final String ext = bestStream.container.name;
-    final String rawPath =
-        '${workDir.path}${AudioConstants.pathSeparator}${AudioConstants.downloadedAudioFilePrefix}${AudioConstants.extensionDot}$ext';
+    final bool preferMp4 =
+        Platform.isMacOS || Platform.isIOS || Platform.isWindows;
+    final Iterable<AudioOnlyStreamInfo> mp4Streams = preferMp4
+        ? streams.where(
+            (AudioOnlyStreamInfo s) => s.container == StreamContainer.mp4,
+          )
+        : const Iterable<AudioOnlyStreamInfo>.empty();
+    final Iterable<AudioOnlyStreamInfo> candidates =
+        mp4Streams.isNotEmpty ? mp4Streams : streams;
+    final AudioOnlyStreamInfo bestStream = candidates.withHighestBitrate();
+
+    workDir = await _createTempSessionDir();
+    final String rawExt = bestStream.container.name.replaceAll(
+      RegExp(AudioConstants.alphanumericSanitizePattern),
+      '',
+    );
+    final String ext =
+        rawExt.isEmpty ? AudioConstants.defaultDownloadExtension : rawExt;
+    final String rawPath = p.join(
+      workDir.path,
+      '${AudioConstants.downloadedAudioFilePrefix}${AudioConstants.extensionDot}$ext',
+    );
     final File outFile = File(rawPath);
     final IOSink sink = outFile.openWrite();
     int totalBytes = 0;
@@ -166,6 +181,17 @@ Future<String> downloadYoutubeAudioToTempFileImpl(String url) async {
       await sink.close();
     }
     return rawPath;
+  } catch (_) {
+    if (workDir != null) {
+      try {
+        if (await workDir.exists()) {
+          await workDir.delete(recursive: true);
+        }
+      } catch (_) {
+        // Ignore cleanup failure on error path.
+      }
+    }
+    rethrow;
   } finally {
     yt.close();
   }
@@ -174,9 +200,7 @@ Future<String> downloadYoutubeAudioToTempFileImpl(String url) async {
 /// Reads UTF-8 text from the application documents directory, or returns null.
 Future<String?> readAppDataTextImpl(String fileName) async {
   final Directory docsDir = await getApplicationDocumentsDirectory();
-  final File file = File(
-    '${docsDir.path}${AudioConstants.pathSeparator}$fileName',
-  );
+  final File file = File(p.join(docsDir.path, fileName));
   if (!await file.exists()) {
     return null;
   }
@@ -189,8 +213,6 @@ Future<void> writeAppDataTextImpl(String fileName, String content) async {
   if (!await docsDir.exists()) {
     await docsDir.create(recursive: true);
   }
-  final File file = File(
-    '${docsDir.path}${AudioConstants.pathSeparator}$fileName',
-  );
+  final File file = File(p.join(docsDir.path, fileName));
   await file.writeAsString(content, flush: true);
 }

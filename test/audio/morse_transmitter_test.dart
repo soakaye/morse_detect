@@ -46,6 +46,9 @@ class _NoOpPlaybackService implements AudioPlaybackService {
   }
 
   @override
+  Future<void> seek(double seconds) async {}
+
+  @override
   Future<void> stop() async {
     stopCallCount += 1;
   }

@@ -211,16 +211,17 @@ abstract final class ChartDrawingUtils {
   }
 }
 
-/// CustomPainter rendering the raw surrounding audio waveform and detected span.
-class WaveformPainter extends CustomPainter {
-  /// Creates a [WaveformPainter].
-  const WaveformPainter({
+/// Lightweight overlay painter rendering only the live playhead and hover
+/// crosshair above cached static signal chart canvases.
+class ChartOverlayPainter extends CustomPainter {
+  /// Creates a [ChartOverlayPainter].
+  const ChartOverlayPainter({
     required this.plotData,
     this.playheadSec,
     this.hoverTimeSec,
   });
 
-  /// Decimated surrounding waveform data.
+  /// Time bounds used to project timestamps onto the plot rectangle.
   final WaveformPlotData plotData;
 
   /// Optional live playback position on the track timeline in seconds.
@@ -228,6 +229,34 @@ class WaveformPainter extends CustomPainter {
 
   /// Optional hovered pointer timestamp in seconds.
   final double? hoverTimeSec;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Rect rect = ChartDrawingUtils.plotRect(size);
+    ChartDrawingUtils.drawOverlays(
+      canvas: canvas,
+      rect: rect,
+      data: plotData,
+      playheadSec: playheadSec,
+      hoverTimeSec: hoverTimeSec,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant ChartOverlayPainter oldDelegate) {
+    return oldDelegate.plotData != plotData ||
+        oldDelegate.playheadSec != playheadSec ||
+        oldDelegate.hoverTimeSec != hoverTimeSec;
+  }
+}
+
+/// CustomPainter rendering the static raw surrounding audio waveform and span.
+class WaveformPainter extends CustomPainter {
+  /// Creates a [WaveformPainter].
+  const WaveformPainter({required this.plotData});
+
+  /// Decimated surrounding waveform data.
+  final WaveformPlotData plotData;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -358,19 +387,10 @@ class WaveformPainter extends CustomPainter {
       );
     }
 
-    ChartDrawingUtils.drawOverlays(
-      canvas: canvas,
-      rect: rect,
-      data: plotData,
-      playheadSec: playheadSec,
-      hoverTimeSec: hoverTimeSec,
-    );
   }
 
   @override
   bool shouldRepaint(covariant WaveformPainter oldDelegate) {
-    return oldDelegate.plotData != plotData ||
-        oldDelegate.playheadSec != playheadSec ||
-        oldDelegate.hoverTimeSec != hoverTimeSec;
+    return oldDelegate.plotData != plotData;
   }
 }

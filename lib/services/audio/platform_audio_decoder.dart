@@ -2,7 +2,6 @@ import 'package:flutter/services.dart';
 
 import '../../constants/app_constants.dart';
 import '../../constants/ui_strings.dart';
-import '../platform_io.dart';
 
 /// Contract for decoding compressed audio formats into mono PCM WAV files.
 abstract interface class NativeAudioDecoder {
@@ -15,8 +14,7 @@ abstract interface class NativeAudioDecoder {
   });
 }
 
-/// Platform-backed audio decoder using OS native codecs via [MethodChannel],
-/// with an FFmpeg fallback on Linux and macOS desktop.
+/// Platform-backed audio decoder using OS native codecs via [MethodChannel].
 class PlatformAudioDecoder implements NativeAudioDecoder {
   /// Creates a [PlatformAudioDecoder].
   PlatformAudioDecoder({MethodChannel? channel})
@@ -32,16 +30,6 @@ class PlatformAudioDecoder implements NativeAudioDecoder {
     double? startSec,
     double? durationSec,
   }) async {
-    if (PlatformIo.isLinuxDesktop) {
-      await PlatformIo.runFfmpegDecode(
-        inputPath: inputPath,
-        outputPath: outputPath,
-        startSec: startSec,
-        durationSec: durationSec,
-      );
-      return;
-    }
-
     try {
       await _channel.invokeMethod<void>(
         AppConstants.decodeToWavMethodName,
@@ -53,28 +41,10 @@ class PlatformAudioDecoder implements NativeAudioDecoder {
         },
       );
     } on MissingPluginException {
-      if (PlatformIo.isMacOsDesktop) {
-        await PlatformIo.runFfmpegDecode(
-          inputPath: inputPath,
-          outputPath: outputPath,
-          startSec: startSec,
-          durationSec: durationSec,
-        );
-        return;
-      }
       throw const FormatException(
         '${UiStrings.errorNativeDecodeFailedPrefix}${UiStrings.errorUnsupportedFormat}',
       );
     } on PlatformException catch (error) {
-      if (PlatformIo.isMacOsDesktop) {
-        await PlatformIo.runFfmpegDecode(
-          inputPath: inputPath,
-          outputPath: outputPath,
-          startSec: startSec,
-          durationSec: durationSec,
-        );
-        return;
-      }
       final String detail = error.message ?? error.code;
       throw FormatException(
         '${UiStrings.errorNativeDecodeFailedPrefix}$detail',

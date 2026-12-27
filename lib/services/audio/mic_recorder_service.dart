@@ -40,7 +40,8 @@ class SilenceAutoCommitDetector {
   /// Hard cap on buffered recording duration in seconds.
   final double maxDurationSec;
 
-  final List<double> _samples = <double>[];
+  final List<Float64List> _chunks = <Float64List>[];
+  int _totalSamples = 0;
   bool _hasDetectedSignal = false;
   double _trailingSilenceSec = 0.0;
 
@@ -52,11 +53,12 @@ class SilenceAutoCommitDetector {
 
   /// Total duration captured so far in seconds.
   double get capturedDurationSec =>
-      sampleRateHz > 0 ? _samples.length / sampleRateHz : 0.0;
+      sampleRateHz > 0 ? _totalSamples / sampleRateHz : 0.0;
 
   /// Clears all buffered samples and resets detector state.
   void reset() {
-    _samples.clear();
+    _chunks.clear();
+    _totalSamples = 0;
     _hasDetectedSignal = false;
     _trailingSilenceSec = 0.0;
   }
@@ -96,9 +98,10 @@ class SilenceAutoCommitDetector {
     double sumSq = 0.0;
     for (int i = 0; i < chunk.length; i++) {
       final double val = chunk[i];
-      _samples.add(val);
       sumSq += val * val;
     }
+    _chunks.add(chunk);
+    _totalSamples += chunk.length;
 
     final double rms = math.sqrt(sumSq / chunk.length);
     final double chunkSec = chunk.length / sampleRateHz;
@@ -130,8 +133,14 @@ class SilenceAutoCommitDetector {
   AudioBuffer buildBuffer({
     String sourceLabel = UiStrings.sourceBadgeMic,
   }) {
+    final Float64List merged = Float64List(_totalSamples);
+    int offset = 0;
+    for (final Float64List chunk in _chunks) {
+      merged.setRange(offset, offset + chunk.length, chunk);
+      offset += chunk.length;
+    }
     return AudioBuffer(
-      samples: Float64List.fromList(_samples),
+      samples: merged,
       sampleRateHz: sampleRateHz,
       sourceLabel: sourceLabel,
     );

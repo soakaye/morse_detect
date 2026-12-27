@@ -6,6 +6,7 @@ import '../../constants/morse_tables.dart';
 import '../../constants/ui_strings.dart';
 import '../../models/abbreviation_entry.dart';
 import '../../models/morse_language.dart';
+import '../theme/app_l10n.dart';
 
 /// Filter mode for browsing the abbreviation definition table.
 enum AbbreviationFilter {
@@ -202,7 +203,43 @@ class _AbbreviationsTabState extends State<AbbreviationsTab> {
               const SizedBox(height: AppConstants.spacingXs),
               Expanded(
                 child: Card(
-                  child: ListView.separated(
+                  child: filtered.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(AppConstants.spacingLg),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  Icons.search_off,
+                                  size: AppConstants.iconSizeLg,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(height: AppConstants.spacingXs),
+                                Text(
+                                  context.tr(UiStrings.emptySearchTitle),
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (_searchController.text.isNotEmpty) ...<Widget>[
+                                  const SizedBox(height: AppConstants.spacingXs),
+                                  TextButton(
+                                    onPressed: () {
+                                      setState(() {
+                                        _searchController.clear();
+                                      });
+                                    },
+                                    child: Text(
+                                      context.tr(UiStrings.clearSearchButton),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
                     padding: const EdgeInsets.all(AppConstants.spacingSm),
                     itemCount: filtered.length,
                     separatorBuilder: (_, _) => const Divider(
@@ -252,8 +289,8 @@ class _AbbreviationsTabState extends State<AbbreviationsTab> {
                           ),
                         ),
                         subtitle: Text(
-                          '${entry.language.displayLabel}${UiStrings.space}${entry.isDefault ? UiStrings.badgeDefault : UiStrings.badgeCustom}${entry.aliases.isNotEmpty ? '${UiStrings.space}${UiStrings.aliasesPrefix}${entry.aliases.join(MorseTables.aliasDisplaySeparator)}' : ''}',
-                          maxLines: AppConstants.maxLinesTwo,
+                          '${entry.language.displayLabel} ${entry.isDefault ? UiStrings.badgeDefault : UiStrings.badgeCustom}${entry.aliases.isNotEmpty ? ' ${UiStrings.aliasesPrefix}${entry.aliases.join(MorseTables.aliasDisplaySeparator)}' : ''}',
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
                         trailing: Row(
@@ -265,15 +302,15 @@ class _AbbreviationsTabState extends State<AbbreviationsTab> {
                                 Icons.edit_outlined,
                                 size: AppConstants.iconSizeSm,
                               ),
-                              tooltip: UiStrings.editTooltip,
+                              tooltip: context.tr(UiStrings.editTooltip),
                             ),
                             IconButton(
-                              onPressed: () => widget.onDelete(entry.id),
+                              onPressed: () => _confirmDelete(entry),
                               icon: const Icon(
                                 Icons.delete_outline,
                                 size: AppConstants.iconSizeSm,
                               ),
-                              tooltip: UiStrings.deleteTooltip,
+                              tooltip: context.tr(UiStrings.deleteTooltip),
                             ),
                           ],
                         ),
@@ -447,6 +484,33 @@ class _AbbreviationsTabState extends State<AbbreviationsTab> {
     codeCtrl.dispose();
     expansionCtrl.dispose();
     aliasesCtrl.dispose();
+  }
+
+  Future<void> _confirmDelete(AbbreviationEntry entry) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: Text(dialogContext.tr(UiStrings.confirmDeleteAbbrevTitle)),
+          content: Text(
+            '${dialogContext.tr(UiStrings.confirmDeleteAbbrevBody)}\n${entry.code}${UiStrings.annotationArrow}${entry.expansion}',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(dialogContext.tr(UiStrings.cancelButton)),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(dialogContext.tr(UiStrings.deleteTooltip)),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed == true) {
+      await widget.onDelete(entry.id);
+    }
   }
 
   Future<void> _confirmReset() async {

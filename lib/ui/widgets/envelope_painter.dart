@@ -10,16 +10,14 @@ import '../../models/pulse_event.dart';
 import '../../models/waveform_plot_data.dart';
 import 'waveform_painter.dart';
 
-/// CustomPainter rendering the smoothed bandpass envelope, detection threshold,
-/// and color-coded dot/dash pulse spans.
+/// CustomPainter rendering the static smoothed bandpass envelope, detection
+/// threshold, and color-coded dot/dash pulse spans.
 class EnvelopePainter extends CustomPainter {
   /// Creates an [EnvelopePainter].
   const EnvelopePainter({
     required this.plotData,
     required this.pulses,
     required this.showPulseLabels,
-    this.playheadSec,
-    this.hoverTimeSec,
   });
 
   /// Envelope curve and threshold data.
@@ -30,12 +28,6 @@ class EnvelopePainter extends CustomPainter {
 
   /// Whether to render dot/dash duration tags above pulse spans.
   final bool showPulseLabels;
-
-  /// Optional live playhead timestamp in seconds.
-  final double? playheadSec;
-
-  /// Optional hovered pointer timestamp in seconds.
-  final double? hoverTimeSec;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -179,21 +171,12 @@ class EnvelopePainter extends CustomPainter {
       canvas.drawPath(path, envPaint);
     }
 
-    ChartDrawingUtils.drawOverlays(
-      canvas: canvas,
-      rect: rect,
-      data: plotData,
-      playheadSec: playheadSec,
-      hoverTimeSec: hoverTimeSec,
-    );
   }
 
   @override
   bool shouldRepaint(covariant EnvelopePainter oldDelegate) {
     return oldDelegate.plotData != plotData ||
         oldDelegate.pulses != pulses ||
-        oldDelegate.showPulseLabels != showPulseLabels ||
-        oldDelegate.playheadSec != playheadSec ||
-        oldDelegate.hoverTimeSec != hoverTimeSec;
+        oldDelegate.showPulseLabels != showPulseLabels;
   }
 }

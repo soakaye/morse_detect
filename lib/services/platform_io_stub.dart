@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../constants/audio_constants.dart';
 import '../constants/ui_strings.dart';
 import '../models/audio_buffer.dart';
 
@@ -47,21 +48,15 @@ Future<({String? surroundingPath, String? isolatedPath})> persistWavClipsImpl({
   return (surroundingPath: null, isolatedPath: null);
 }
 
-/// Always false on web builds.
-bool get isLinuxDesktopImpl => false;
+/// Returns full web-compatible extension list on fallback runtimes.
+List<String> get supportedAudioExtensionsImpl =>
+    AudioConstants.supportedExtensions;
 
-/// Always false on web builds.
-bool get isMacOsDesktopImpl => false;
+/// No-op on fallback runtimes without a local filesystem.
+Future<void> cleanupTempSessionsImpl() async {}
 
-/// Unsupported on web builds.
-Future<void> runFfmpegDecodeImpl({
-  required String inputPath,
-  required String outputPath,
-  double? startSec,
-  double? durationSec,
-}) async {
-  throw const FormatException(UiStrings.errorWebRequiresWav);
-}
+/// No-op on fallback runtimes without a local filesystem.
+Future<void> deleteTempFileParentImpl(String filePath) async {}
 
 /// Unsupported in browser preview due to CORS and filesystem constraints.
 Future<String> downloadYoutubeAudioToTempFileImpl(String url) async {

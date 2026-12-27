@@ -72,5 +72,17 @@ void main() {
         TestConstants.abbrevCompressJapaneseExpected,
       );
     });
+
+    test('handles characters whose toUpperCase changes length without throwing',
+        () {
+      final result = AbbreviationService.compress(
+        text: 'ß ありがとう',
+        language: MorseLanguage.japanese,
+        entries: defaults,
+      );
+
+      expect(result.hasMatches, isTrue);
+      expect(result.compressedText, 'ß アリ');
+    });
   });
 }

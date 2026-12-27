@@ -84,6 +84,17 @@ class AudioPlaybackService {
     await _player.play(BytesSource(bytes, mimeType: AudioConstants.wavMimeType));
   }
 
+  /// Seeks active playback to [seconds] from the beginning of the clip.
+  Future<void> seek(double seconds) async {
+    final double safeSec = seconds < 0.0 ? 0.0 : seconds;
+    final Duration position = Duration(
+      microseconds: (safeSec * Duration.microsecondsPerSecond).round(),
+    );
+    await _player.seek(position);
+    _positionSec = safeSec;
+    _stateController.add(currentSnapshot);
+  }
+
   /// Stops active playback and resets the playhead.
   Future<void> stop() async {
     await _player.stop();

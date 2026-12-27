@@ -114,21 +114,15 @@ Future<({String? surroundingPath, String? isolatedPath})> persistWavClipsImpl({
   return (surroundingPath: null, isolatedPath: null);
 }
 
-/// Always false on web builds.
-bool get isLinuxDesktopImpl => false;
+/// Returns full browser-decodable audio extensions on web builds.
+List<String> get supportedAudioExtensionsImpl =>
+    AudioConstants.supportedExtensions;
 
-/// Always false on web builds.
-bool get isMacOsDesktopImpl => false;
+/// No-op on web builds without a local filesystem.
+Future<void> cleanupTempSessionsImpl() async {}
 
-/// Unsupported on web builds.
-Future<void> runFfmpegDecodeImpl({
-  required String inputPath,
-  required String outputPath,
-  double? startSec,
-  double? durationSec,
-}) async {
-  throw const FormatException(UiStrings.errorWebRequiresWav);
-}
+/// No-op on web builds without a local filesystem.
+Future<void> deleteTempFileParentImpl(String filePath) async {}
 
 /// Unsupported in browser builds due to CORS and streaming constraints.
 Future<String> downloadYoutubeAudioToTempFileImpl(String url) async {

@@ -9,14 +9,12 @@ import '../../constants/ui_strings.dart';
 import '../../models/waveform_plot_data.dart';
 import 'waveform_painter.dart';
 
-/// CustomPainter rendering the STFT spectrogram heatmap with carrier indicator.
+/// CustomPainter rendering the static STFT spectrogram heatmap with carrier line.
 class SpectrogramPainter extends CustomPainter {
   /// Creates a [SpectrogramPainter].
   const SpectrogramPainter({
     required this.plotData,
     required this.carrierFrequencyHz,
-    this.playheadSec,
-    this.hoverTimeSec,
   });
 
   /// Spectrogram grid and window bounds.
@@ -24,12 +22,6 @@ class SpectrogramPainter extends CustomPainter {
 
   /// Detected or overridden carrier tone frequency in Hertz.
   final double carrierFrequencyHz;
-
-  /// Optional live playhead timestamp in seconds.
-  final double? playheadSec;
-
-  /// Optional hovered pointer timestamp in seconds.
-  final double? hoverTimeSec;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -147,13 +139,6 @@ class SpectrogramPainter extends CustomPainter {
       );
     }
 
-    ChartDrawingUtils.drawOverlays(
-      canvas: canvas,
-      rect: rect,
-      data: plotData,
-      playheadSec: playheadSec,
-      hoverTimeSec: hoverTimeSec,
-    );
   }
 
   static Color _sampleMagmaColor(double t) {
@@ -191,8 +176,6 @@ class SpectrogramPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant SpectrogramPainter oldDelegate) {
     return oldDelegate.plotData != plotData ||
-        oldDelegate.carrierFrequencyHz != carrierFrequencyHz ||
-        oldDelegate.playheadSec != playheadSec ||
-        oldDelegate.hoverTimeSec != hoverTimeSec;
+        oldDelegate.carrierFrequencyHz != carrierFrequencyHz;
   }
 }

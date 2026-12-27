@@ -71,6 +71,9 @@ class _NoOpPlaybackService implements AudioPlaybackService {
   }) async {}
 
   @override
+  Future<void> seek(double seconds) async {}
+
+  @override
   Future<void> stop() async {}
 
   @override
@@ -610,6 +613,9 @@ void main() {
       expect(find.text(UiStrings.modelStatusDownloaded), findsOneWidget);
       await tester.tap(find.text(UiStrings.closeButton));
       await tester.pumpAndSettle();
+      // Allow the model-download SnackBar to dismiss before tapping Send TX.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
 
       // Auto-send pauses when Wabun Kanji cannot be encoded.
       await tester.enterText(find.byType(TextField).last, 'Tokyo');
@@ -844,6 +850,83 @@ void main() {
           tester.state<ScrollableState>(find.byType(Scrollable));
       expect(scrollable.position.maxScrollExtent, greaterThan(0.0));
       expect(scrollable.position.pixels, greaterThan(0.0));
+    });
+
+    testWidgets('renders Japanese UI labels when Locale is ja',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme(),
+          locale: const Locale('ja'),
+          supportedLocales: const <Locale>[Locale('en'), Locale('ja')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: HomeScreen(
+            isDarkMode: true,
+            onToggleTheme: () {},
+            playbackService: _NoOpPlaybackService(),
+            micRecorderService: _FakeMicRecorderService(),
+            abbreviationRepository: _inMemoryRepo(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('モールス信号ディテクタ'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Conversation clear history requires confirmation and Abbreviations shows empty search state',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(
+        TestConstants.desktopViewportWidth,
+        TestConstants.desktopViewportHeight,
+      );
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: HomeScreen(
+            isDarkMode: true,
+            onToggleTheme: () {},
+            playbackService: _NoOpPlaybackService(),
+            micRecorderService: _FakeMicRecorderService(),
+            abbreviationRepository: _inMemoryRepo(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Send a message, tap Clear History, verify dialog appears and Cancel keeps it.
+      await tester.tap(find.text(UiStrings.tabConversation));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'CQ');
+      await tester.tap(find.text(UiStrings.sendTransmitButton));
+      await tester.pumpAndSettle();
+      expect(find.text(UiStrings.sourceBadgeTx), findsOneWidget);
+
+      await tester.tap(find.byTooltip(UiStrings.clearConversationTooltip));
+      await tester.pumpAndSettle();
+      expect(find.text(UiStrings.confirmClearHistoryTitle), findsOneWidget);
+      await tester.tap(find.text(UiStrings.cancelButton));
+      await tester.pumpAndSettle();
+      expect(find.text(UiStrings.sourceBadgeTx), findsOneWidget);
+
+      // Confirm Clear removes it.
+      await tester.tap(find.byTooltip(UiStrings.clearConversationTooltip));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(UiStrings.clearConfirmButton));
+      await tester.pumpAndSettle();
+      expect(find.text(UiStrings.sourceBadgeTx), findsNothing);
+
+      // Abbreviations empty search state.
+      await tester.tap(find.text(UiStrings.tabAbbreviations));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'ZZZ_NO_MATCH_999');
+      await tester.pumpAndSettle();
+      expect(find.text(UiStrings.emptySearchTitle), findsOneWidget);
+      expect(find.text(UiStrings.clearSearchButton), findsOneWidget);
+
+      tester.view.resetPhysicalSize();
     });
   });
 }

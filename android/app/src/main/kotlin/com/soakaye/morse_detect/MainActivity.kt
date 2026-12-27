@@ -9,8 +9,8 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.io.ByteArrayOutputStream
-import java.io.FileOutputStream
+import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
@@ -26,6 +26,7 @@ private object AndroidAudioConstants {
     const val ERROR_CODE_DECODE_FAILED = "DECODE_FAILED"
     const val ERROR_MSG_MISSING_PATHS = "Input and output file paths are required."
     const val ERROR_MSG_NO_AUDIO_TRACK = "No audio track found in the input media file."
+    const val ERROR_MSG_FILE_TOO_LARGE = "Decoded audio exceeds the 4 GB WAV file limit."
     const val AUDIO_MIME_PREFIX = "audio/"
     const val RIFF_ID = "RIFF"
     const val WAVE_ID = "WAVE"
@@ -33,6 +34,7 @@ private object AndroidAudioConstants {
     const val DATA_ID = "data"
     const val WAV_HEADER_SIZE = 44
     const val RIFF_OVERHEAD = 36
+    const val MAX_WAV_DATA_BYTES = 0xFFFFFFFFL - 36L
     const val FMT_CHUNK_SIZE = 16
     const val AUDIO_FORMAT_PCM: Short = 1
     const val MONO_CHANNELS: Short = 1
@@ -113,6 +115,10 @@ class MainActivity : FlutterActivity() {
     ) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
+        var codecStarted = false
+        var raf: RandomAccessFile? = null
+        var succeeded = false
+        val outFile = File(outputPath)
         try {
             extractor.setDataSource(inputPath)
             var audioTrackIndex = -AndroidAudioConstants.INT_ONE
@@ -164,9 +170,14 @@ class MainActivity : FlutterActivity() {
             codec = MediaCodec.createDecoderByType(selectedMime)
             codec.configure(selectedFormat, null, null, 0)
             codec.start()
+            codecStarted = true
+
+            raf = RandomAccessFile(outFile, "rw")
+            raf.setLength(0L)
+            raf.write(ByteArray(AndroidAudioConstants.WAV_HEADER_SIZE))
+            var totalDataBytes = 0L
 
             val bufferInfo = MediaCodec.BufferInfo()
-            val monoOutput = ByteArrayOutputStream()
             var inputDone = false
             var outputDone = false
 
@@ -217,7 +228,13 @@ class MainActivity : FlutterActivity() {
                                 val chunk = ByteArray(bufferInfo.size)
                                 outBuffer.position(bufferInfo.offset)
                                 outBuffer.get(chunk)
-                                appendMonoPcm16(monoOutput, chunk, channelCount)
+                                val monoChunk = downmixToMonoPcm16(chunk, channelCount)
+                                val nextTotal = totalDataBytes + monoChunk.size
+                                if (nextTotal > AndroidAudioConstants.MAX_WAV_DATA_BYTES) {
+                                    throw IllegalStateException(AndroidAudioConstants.ERROR_MSG_FILE_TOO_LARGE)
+                                }
+                                raf.write(monoChunk)
+                                totalDataBytes = nextTotal
                             }
                         }
                         codec.releaseOutputBuffer(outputIndex, false)
@@ -228,22 +245,28 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-            writeMonoWavFile(outputPath, sampleRate, monoOutput.toByteArray())
+            raf.seek(0L)
+            raf.write(buildWavHeader(sampleRate, totalDataBytes.toInt()))
+            succeeded = true
         } finally {
-            codec?.stop()
-            codec?.release()
-            extractor.release()
+            runCatching { raf?.close() }
+            if (!succeeded) {
+                runCatching { outFile.delete() }
+            }
+            if (codecStarted) {
+                runCatching { codec?.stop() }
+            }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
         }
     }
 
-    private fun appendMonoPcm16(
-        destination: ByteArrayOutputStream,
+    private fun downmixToMonoPcm16(
         pcmBytes: ByteArray,
         channels: Int
-    ) {
+    ): ByteArray {
         if (channels <= AndroidAudioConstants.INT_ONE) {
-            destination.write(pcmBytes)
-            return
+            return pcmBytes
         }
         val shorts = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val frameCount = shorts.remaining() / channels
@@ -260,17 +283,17 @@ class MainActivity : FlutterActivity() {
             )
             monoBuffer.putShort(averaged.toShort())
         }
-        destination.write(monoBuffer.array())
+        return monoBuffer.array()
     }
 
-    private fun writeMonoWavFile(outputPath: String, sampleRate: Int, pcmData: ByteArray) {
+    private fun buildWavHeader(sampleRate: Int, pcmDataSize: Int): ByteArray {
         val header = ByteBuffer.allocate(AndroidAudioConstants.WAV_HEADER_SIZE)
             .order(ByteOrder.LITTLE_ENDIAN)
         val byteRate = sampleRate * AndroidAudioConstants.BYTES_PER_SAMPLE_16
         val blockAlign: Short = AndroidAudioConstants.BYTES_PER_SAMPLE_16.toShort()
 
         header.put(AndroidAudioConstants.RIFF_ID.toByteArray(Charsets.US_ASCII))
-        header.putInt(AndroidAudioConstants.RIFF_OVERHEAD + pcmData.size)
+        header.putInt(AndroidAudioConstants.RIFF_OVERHEAD + pcmDataSize)
         header.put(AndroidAudioConstants.WAVE_ID.toByteArray(Charsets.US_ASCII))
         header.put(AndroidAudioConstants.FMT_ID.toByteArray(Charsets.US_ASCII))
         header.putInt(AndroidAudioConstants.FMT_CHUNK_SIZE)
@@ -281,11 +304,7 @@ class MainActivity : FlutterActivity() {
         header.putShort(blockAlign)
         header.putShort(AndroidAudioConstants.BITS_PER_SAMPLE)
         header.put(AndroidAudioConstants.DATA_ID.toByteArray(Charsets.US_ASCII))
-        header.putInt(pcmData.size)
-
-        FileOutputStream(outputPath).use { out ->
-            out.write(header.array())
-            out.write(pcmData)
-        }
+        header.putInt(pcmDataSize)
+        return header.array()
     }
 }

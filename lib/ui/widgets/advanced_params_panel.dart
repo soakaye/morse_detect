@@ -5,6 +5,7 @@ import '../../constants/math_constants.dart';
 import '../../constants/signal_constants.dart';
 import '../../constants/ui_strings.dart';
 import '../../models/analysis_config.dart';
+import '../theme/app_l10n.dart';
 
 /// Collapsible configuration panel for DSP, surrounding margin, and timing
 /// overrides with instant re-analysis support.
@@ -27,6 +28,7 @@ class AdvancedParamsPanel extends StatelessWidget {
     required this.onConfigChanged,
     required this.onReanalyze,
     required this.onResetDefaults,
+    this.hasPendingChanges = false,
   });
 
   /// Active DSP configuration.
@@ -62,6 +64,9 @@ class AdvancedParamsPanel extends StatelessWidget {
   /// Whether a decoded audio buffer is cached and ready for instant re-analysis.
   final bool canReanalyze;
 
+  /// Whether parameters changed since the last analysis run.
+  final bool hasPendingChanges;
+
   /// Whether analysis is currently in progress.
   final bool isBusy;
 
@@ -84,11 +89,25 @@ class AdvancedParamsPanel extends StatelessWidget {
           size: AppConstants.iconSizeMd,
           color: theme.colorScheme.primary,
         ),
-        title: Text(
-          UiStrings.advancedParametersHeader,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
+        title: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                context.tr(UiStrings.advancedParametersHeader),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (hasPendingChanges)
+              Chip(
+                visualDensity: VisualDensity.compact,
+                label: Text(
+                  context.tr(UiStrings.pendingChangesBadge),
+                  style: theme.textTheme.labelSmall,
+                ),
+              ),
+          ],
         ),
         childrenPadding: const EdgeInsets.fromLTRB(
           AppConstants.spacingMd,
@@ -97,9 +116,10 @@ class AdvancedParamsPanel extends StatelessWidget {
           AppConstants.spacingMd,
         ),
         children: <Widget>[
+          _SectionLabel(label: context.tr(UiStrings.sectionDetectionWindow)),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text(UiStrings.autoWindowLabel),
+            title: Text(context.tr(UiStrings.autoWindowLabel)),
             value: config.autoDetectWindow,
             onChanged: isBusy
                 ? null
@@ -237,6 +257,8 @@ class AdvancedParamsPanel extends StatelessWidget {
             ),
             const SizedBox(height: AppConstants.spacingSm),
           ],
+          const Divider(height: AppConstants.spacingLg),
+          _SectionLabel(label: context.tr(UiStrings.sectionFrequencyFilter)),
           Row(
             children: <Widget>[
               Expanded(
@@ -370,9 +392,11 @@ class AdvancedParamsPanel extends StatelessWidget {
                     onConfigChanged(config.copyWith(thresholdRatio: val));
                   },
           ),
+          const Divider(height: AppConstants.spacingLg),
+          _SectionLabel(label: context.tr(UiStrings.sectionPulseTiming)),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text(UiStrings.autoTimingLabel),
+            title: Text(context.tr(UiStrings.autoTimingLabel)),
             value: config.autoDetectTiming,
             onChanged: isBusy
                 ? null
@@ -434,15 +458,44 @@ class AdvancedParamsPanel extends StatelessWidget {
               if (canReanalyze) ...<Widget>[
                 const SizedBox(width: AppConstants.spacingSm),
                 Expanded(
-                  child: FilledButton.tonal(
-                    onPressed: isBusy ? null : onReanalyze,
-                    child: const Text(UiStrings.reanalyzeButton),
-                  ),
+                  child: hasPendingChanges
+                      ? FilledButton(
+                          onPressed: isBusy ? null : onReanalyze,
+                          child: Text(context.tr(UiStrings.reanalyzeButton)),
+                        )
+                      : FilledButton.tonal(
+                          onPressed: isBusy ? null : onReanalyze,
+                          child: Text(context.tr(UiStrings.reanalyzeButton)),
+                        ),
                 ),
               ],
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: AppConstants.spacingXxs),
+        child: Text(
+          label,
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: theme.colorScheme.primary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
       ),
     );
   }

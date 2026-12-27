@@ -3,48 +3,61 @@ import 'package:material_ui/material_ui.dart';
 import '../../constants/app_constants.dart';
 import '../../constants/chart_constants.dart';
 import '../../constants/math_constants.dart';
+import '../../constants/transmit_constants.dart';
 import '../../constants/ui_strings.dart';
 import '../../models/abbreviation_transform_result.dart';
 import '../../models/morse_block_result.dart';
 import '../../models/morse_decode_result.dart';
+import '../theme/app_l10n.dart';
+
+/// Filter controlling which decoded language outputs are visible.
+enum ResultDisplayFilter {
+  /// Show both International and Japanese Wabun outputs.
+  both,
+
+  /// Show only International (English) output.
+  english,
+
+  /// Show only Japanese Wabun output.
+  japanese,
+}
 
 /// Displays detected Morse patterns alongside International and Japanese Wabun
 /// decoded text, expanded sentences with abbreviation annotations, telemetry
 /// badges, and copy-to-clipboard actions for a single extracted block.
-class MorseResultCard extends StatelessWidget {
+class MorseResultCard extends StatefulWidget {
   /// Creates a [MorseResultCard].
   const MorseResultCard({
     super.key,
     required this.block,
     required this.sampleRateHz,
     required this.onCopyText,
-    this.totalBlockCount = MathConstants.intOne,
+    this.totalBlockCount = 1,
     this.englishExpansion,
     this.japaneseExpansion,
   });
 
-  /// Extracted Morse block result to present.
   final MorseBlockResult block;
-
-  /// Audio sample rate of the source track in Hertz.
   final int sampleRateHz;
-
-  /// Total number of blocks extracted from the source track.
   final int totalBlockCount;
-
-  /// Callback invoked when the user copies a decoded string.
   final ValueChanged<String> onCopyText;
-
-  /// Optional expanded English sentence and matched annotations.
   final TextExpansionResult? englishExpansion;
-
-  /// Optional expanded Japanese sentence and matched annotations.
   final TextExpansionResult? japaneseExpansion;
+
+  @override
+  State<MorseResultCard> createState() => _MorseResultCardState();
+}
+
+class _MorseResultCardState extends State<MorseResultCard> {
+  ResultDisplayFilter _displayFilter = ResultDisplayFilter.both;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final MorseBlockResult block = widget.block;
     final MorseDecodeResult decode = block.decodeResult;
+    final bool showEn = _displayFilter != ResultDisplayFilter.japanese;
+    final bool showJa = _displayFilter != ResultDisplayFilter.english;
 
     return Card(
       child: Padding(
@@ -52,32 +65,73 @@ class MorseResultCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Row(
+            Wrap(
+              spacing: AppConstants.spacingXs,
+              runSpacing: AppConstants.spacingXs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: <Widget>[
-                Icon(
-                  Icons.translate,
-                  size: AppConstants.iconSizeMd,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: AppConstants.spacingXs),
-                Expanded(
-                  child: Text(
-                    UiStrings.decodedResultsHeader,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.translate,
+                      size: AppConstants.iconSizeMd,
+                      color: theme.colorScheme.primary,
                     ),
-                  ),
-                ),
-                if (totalBlockCount > MathConstants.intOne)
-                  Chip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(
-                      '${UiStrings.blockLabelPrefix}${block.blockIndex + MathConstants.intOne}${UiStrings.blockOfSeparator}$totalBlockCount',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontFamily: AppConstants.monospaceFontFamily,
-                        fontWeight: FontWeight.w700,
+                    const SizedBox(width: AppConstants.spacingXs),
+                    Text(
+                      context.tr(UiStrings.decodedResultsHeader),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
+                    if (widget.totalBlockCount > 1) ...<Widget>[
+                      const SizedBox(width: AppConstants.spacingXs),
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          '${UiStrings.blockLabelPrefix}${block.blockIndex + 1}${UiStrings.blockOfSeparator}${widget.totalBlockCount}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontFamily: AppConstants.monospaceFontFamily,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (decode.hasDecodedContent)
+                  SegmentedButton<ResultDisplayFilter>(
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    segments: <ButtonSegment<ResultDisplayFilter>>[
+                      ButtonSegment<ResultDisplayFilter>(
+                        value: ResultDisplayFilter.both,
+                        label: Text(context.tr(UiStrings.resultViewBoth)),
+                      ),
+                      ButtonSegment<ResultDisplayFilter>(
+                        value: ResultDisplayFilter.english,
+                        label: Text(
+                          TransmitConstants.languageKeyEnglish.toUpperCase(),
+                        ),
+                      ),
+                      ButtonSegment<ResultDisplayFilter>(
+                        value: ResultDisplayFilter.japanese,
+                        label: Text(
+                          TransmitConstants.languageKeyJapanese.toUpperCase(),
+                        ),
+                      ),
+                    ],
+                    selected: <ResultDisplayFilter>{_displayFilter},
+                    onSelectionChanged: (Set<ResultDisplayFilter> sel) {
+                      if (sel.isNotEmpty) {
+                        setState(() {
+                          _displayFilter = sel.first;
+                        });
+                      }
+                    },
                   ),
               ],
             ),
@@ -92,96 +146,106 @@ class MorseResultCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(AppConstants.radiusSm),
                 ),
                 child: Text(
-                  UiStrings.noMorseDetectedMessage,
+                  context.tr(UiStrings.noMorseDetectedMessage),
                   style: theme.textTheme.bodyMedium,
                 ),
               )
             else ...<Widget>[
               _DecodeOutputBlock(
-                label: UiStrings.morsePatternLabel,
+                label: context.tr(UiStrings.morsePatternLabel),
                 primaryValue: decode.formattedPattern,
                 accentColor: const Color(ChartConstants.colorAccentCyan),
                 monospace: true,
-                onCopy: () => onCopyText(decode.formattedPattern),
+                onCopy: () => widget.onCopyText(decode.formattedPattern),
               ),
               const SizedBox(height: AppConstants.spacingSm),
               LayoutBuilder(
                 builder: (BuildContext context, BoxConstraints constraints) {
                   final bool sideBySide =
                       constraints.maxWidth >= AppConstants.tabletBreakpoint;
-                  final Widget intlBlock = _DecodeOutputBlock(
-                    label: UiStrings.internationalMorseLabel,
-                    primaryValue: decode.internationalGrouped,
-                    secondaryValue:
-                        '${UiStrings.joinedLookupPrefix}${decode.internationalJoined}',
-                    accentColor: const Color(ChartConstants.colorAccentEmerald),
-                    monospace: false,
-                    onCopy: () => onCopyText(decode.internationalGrouped),
-                  );
-                  final Widget wabunBlock = _DecodeOutputBlock(
-                    label: UiStrings.wabunComposedLabel,
-                    primaryValue: decode.wabunComposed,
-                    secondaryValue:
-                        '${UiStrings.wabunRawLabel}${UiStrings.colonSpace}${decode.wabunRawGrouped}${UiStrings.openParen}${UiStrings.joinedLookupPrefix}${decode.wabunJoined}${UiStrings.closeParen}',
-                    accentColor: const Color(ChartConstants.colorAccentAmber),
-                    monospace: false,
-                    onCopy: () => onCopyText(decode.wabunComposed),
-                  );
+                  final List<Widget> outputBlocks = <Widget>[
+                    if (showEn)
+                      _DecodeOutputBlock(
+                        label: context.tr(UiStrings.internationalMorseLabel),
+                        primaryValue: decode.internationalGrouped,
+                        secondaryValue:
+                            '${UiStrings.joinedLookupPrefix}${decode.internationalJoined}',
+                        accentColor:
+                            const Color(ChartConstants.colorAccentEmerald),
+                        monospace: false,
+                        onCopy: () =>
+                            widget.onCopyText(decode.internationalGrouped),
+                      ),
+                    if (showJa)
+                      _DecodeOutputBlock(
+                        label: context.tr(UiStrings.wabunComposedLabel),
+                        primaryValue: decode.wabunComposed,
+                        secondaryValue:
+                            '${context.tr(UiStrings.wabunRawLabel)}${UiStrings.colonSpace}${decode.wabunRawGrouped} (${UiStrings.joinedLookupPrefix}${decode.wabunJoined})',
+                        accentColor:
+                            const Color(ChartConstants.colorAccentAmber),
+                        monospace: false,
+                        onCopy: () => widget.onCopyText(decode.wabunComposed),
+                      ),
+                  ];
 
-                  if (sideBySide) {
+                  if (sideBySide && outputBlocks.length == 2) {
                     return Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Expanded(child: intlBlock),
+                        Expanded(child: outputBlocks[0]),
                         const SizedBox(width: AppConstants.spacingSm),
-                        Expanded(child: wabunBlock),
+                        Expanded(child: outputBlocks[1]),
                       ],
                     );
                   }
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      intlBlock,
-                      const SizedBox(height: AppConstants.spacingSm),
-                      wabunBlock,
+                      for (int i = 0; i < outputBlocks.length; i++) ...<Widget>[
+                        if (i > 0) const SizedBox(height: AppConstants.spacingSm),
+                        outputBlocks[i],
+                      ],
                     ],
                   );
                 },
               ),
-              if (englishExpansion != null ||
-                  japaneseExpansion != null) ...<Widget>[
+              if ((showEn && widget.englishExpansion != null) ||
+                  (showJa && widget.japaneseExpansion != null)) ...<Widget>[
                 const SizedBox(height: AppConstants.spacingSm),
                 LayoutBuilder(
                   builder: (BuildContext context, BoxConstraints constraints) {
                     final bool sideBySide =
                         constraints.maxWidth >= AppConstants.tabletBreakpoint;
                     final List<Widget> blocks = <Widget>[
-                      if (englishExpansion != null)
+                      if (showEn && widget.englishExpansion != null)
                         _ExpansionBlock(
-                          label: UiStrings.expandedEnglishLabel,
-                          result: englishExpansion!,
+                          label: context.tr(UiStrings.expandedEnglishLabel),
+                          result: widget.englishExpansion!,
                           accentColor:
                               const Color(ChartConstants.colorAccentEmerald),
-                          onCopy: () =>
-                              onCopyText(englishExpansion!.expandedSentence),
+                          onCopy: () => widget.onCopyText(
+                            widget.englishExpansion!.expandedSentence,
+                          ),
                         ),
-                      if (japaneseExpansion != null)
+                      if (showJa && widget.japaneseExpansion != null)
                         _ExpansionBlock(
-                          label: UiStrings.expandedJapaneseLabel,
-                          result: japaneseExpansion!,
+                          label: context.tr(UiStrings.expandedJapaneseLabel),
+                          result: widget.japaneseExpansion!,
                           accentColor:
                               const Color(ChartConstants.colorAccentAmber),
-                          onCopy: () =>
-                              onCopyText(japaneseExpansion!.expandedSentence),
+                          onCopy: () => widget.onCopyText(
+                            widget.japaneseExpansion!.expandedSentence,
+                          ),
                         ),
                     ];
-                    if (sideBySide && blocks.length == MathConstants.intTwo) {
+                    if (sideBySide && blocks.length == 2) {
                       return Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Expanded(child: blocks[0]),
                           const SizedBox(width: AppConstants.spacingSm),
-                          Expanded(child: blocks[MathConstants.intOne]),
+                          Expanded(child: blocks[1]),
                         ],
                       );
                     }
@@ -206,6 +270,8 @@ class MorseResultCard extends StatelessWidget {
   }
 
   Widget _buildTelemetryBadges(ThemeData theme) {
+    final MorseBlockResult block = widget.block;
+    final int sampleRateHz = widget.sampleRateHz;
     final MorseDecodeResult decode = block.decodeResult;
     final String spanValue =
         '${block.plotData.signalStartSec.toStringAsFixed(MathConstants.decimalsTwo)}${UiStrings.unitSecondsCompact}${UiStrings.dashRangeSeparator}${block.plotData.signalEndSec.toStringAsFixed(MathConstants.decimalsTwo)}${UiStrings.unitSecondsCompact}';
@@ -308,16 +374,8 @@ class _ExpansionBlock extends StatelessWidget {
               height: AppConstants.lineHeightRelaxed,
             ),
           ),
-          const SizedBox(height: AppConstants.spacingXs),
-          if (!result.hasMatches)
-            Text(
-              UiStrings.noAbbreviationsMatched,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface
-                    .withValues(alpha: AppConstants.opacityMuted),
-              ),
-            )
-          else
+          if (result.hasMatches) ...<Widget>[
+            const SizedBox(height: AppConstants.spacingXs),
             Wrap(
               spacing: AppConstants.spacingXxs,
               runSpacing: AppConstants.spacingXxs,
@@ -331,6 +389,7 @@ class _ExpansionBlock extends StatelessWidget {
                 );
               }).toList(growable: false),
             ),
+          ],
         ],
       ),
     );

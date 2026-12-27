@@ -179,6 +179,9 @@ abstract final class MorseTables {
   static const int katakanaStartCodeUnit = 0x30A1;
   static const int katakanaEndCodeUnit = 0x30FA;
   static const int hiraganaToKatakanaOffset = 0x0060;
+  static const int asciiLowerA = 0x61;
+  static const int asciiLowerZ = 0x7A;
+  static const int asciiCaseOffset = 0x20;
 
   /// Normalizes small katakana characters to full-size Wabun equivalents.
   static const Map<String, String> smallKanaNormalizationMap = <String, String>{

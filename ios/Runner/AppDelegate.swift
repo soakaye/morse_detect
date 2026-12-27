@@ -14,11 +14,15 @@ private enum AppleAudioDecoderConstants {
   static let errorMsgMissingPaths = "Input and output file paths are required."
   static let errorMsgNoAudioTrack = "No audio track found in the input media file."
   static let errorMsgReaderFailed = "AVAssetReader failed while decoding audio."
+  static let errorMsgFileTooLarge = "Decoded audio exceeds the 4 GB WAV file limit."
+  static let errorMsgFileOpen = "Failed to open output WAV file for writing."
   static let riffId = "RIFF"
   static let waveId = "WAVE"
   static let fmtId = "fmt "
   static let dataId = "data"
+  static let wavHeaderSize = 44
   static let riffOverhead: UInt32 = 36
+  static let maxWavDataBytes: UInt64 = UInt64(UInt32.max) - 36
   static let fmtChunkSize: UInt32 = 16
   static let audioFormatPcm: UInt16 = 1
   static let monoChannels: UInt16 = 1
@@ -92,6 +96,7 @@ private enum AppleAudioDecoder {
     durationSeconds: Double?
   ) throws {
     let inputUrl = URL(fileURLWithPath: inputPath)
+    let outputUrl = URL(fileURLWithPath: outputPath)
     let asset = AVURLAsset(url: inputUrl)
     guard let audioTrack = asset.tracks(withMediaType: .audio).first else {
       throw NSError(
@@ -102,9 +107,11 @@ private enum AppleAudioDecoder {
     }
 
     var sampleRate = AppleAudioDecoderConstants.defaultSampleRate
-    if let desc = audioTrack.formatDescriptions.first {
-      let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(desc as! CMAudioFormatDescription)
-      if let asbd = asbdPtr?.pointee, asbd.mSampleRate > 0 {
+    if let rawDesc = audioTrack.formatDescriptions.first,
+       CFGetTypeID(rawDesc as CFTypeRef) == CMFormatDescriptionGetTypeID() {
+      let audioDesc = unsafeBitCast(rawDesc as AnyObject, to: CMAudioFormatDescription.self)
+      if let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(audioDesc)?.pointee,
+         asbd.mSampleRate > 0 {
         sampleRate = Int(asbd.mSampleRate)
       }
     }
@@ -136,11 +143,40 @@ private enum AppleAudioDecoder {
     reader.add(output)
     reader.startReading()
 
-    var pcmData = Data()
+    guard FileManager.default.createFile(atPath: outputPath, contents: nil),
+          let fileHandle = try? FileHandle(forWritingTo: outputUrl) else {
+      throw NSError(
+        domain: AppleAudioDecoderConstants.channelName,
+        code: 0,
+        userInfo: [NSLocalizedDescriptionKey: AppleAudioDecoderConstants.errorMsgFileOpen]
+      )
+    }
+
+    var succeeded = false
+    defer {
+      try? fileHandle.close()
+      if !succeeded {
+        try? FileManager.default.removeItem(at: outputUrl)
+      }
+    }
+
+    // Reserve placeholder WAV header and stream decoded PCM chunks directly to disk.
+    try fileHandle.write(contentsOf: Data(count: AppleAudioDecoderConstants.wavHeaderSize))
+    var totalDataBytes: UInt64 = 0
+
     while let sampleBuffer = output.copyNextSampleBuffer() {
       if let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) {
         let length = CMBlockBufferGetDataLength(blockBuffer)
         if length > 0 {
+          let nextTotal = totalDataBytes + UInt64(length)
+          if nextTotal > AppleAudioDecoderConstants.maxWavDataBytes {
+            reader.cancelReading()
+            throw NSError(
+              domain: AppleAudioDecoderConstants.channelName,
+              code: 0,
+              userInfo: [NSLocalizedDescriptionKey: AppleAudioDecoderConstants.errorMsgFileTooLarge]
+            )
+          }
           var chunk = Data(count: length)
           chunk.withUnsafeMutableBytes { rawBuffer in
             if let base = rawBuffer.baseAddress {
@@ -152,7 +188,8 @@ private enum AppleAudioDecoder {
               )
             }
           }
-          pcmData.append(chunk)
+          try fileHandle.write(contentsOf: chunk)
+          totalDataBytes = nextTotal
         }
       }
     }
@@ -165,13 +202,15 @@ private enum AppleAudioDecoder {
       )
     }
 
-    let wavData = buildWavData(sampleRate: UInt32(sampleRate), pcmData: pcmData)
-    try wavData.write(to: URL(fileURLWithPath: outputPath), options: .atomic)
+    let header = buildWavHeader(sampleRate: UInt32(sampleRate), dataLength: UInt32(totalDataBytes))
+    try fileHandle.seek(toOffset: 0)
+    try fileHandle.write(contentsOf: header)
+    succeeded = true
   }
 
-  private static func buildWavData(sampleRate: UInt32, pcmData: Data) -> Data {
+  private static func buildWavHeader(sampleRate: UInt32, dataLength: UInt32) -> Data {
     var wav = Data()
-    let dataLength = UInt32(pcmData.count)
+    wav.reserveCapacity(AppleAudioDecoderConstants.wavHeaderSize)
     let riffSize = AppleAudioDecoderConstants.riffOverhead + dataLength
     let byteRate = sampleRate * AppleAudioDecoderConstants.bytesPerSample16
     let blockAlign = UInt16(AppleAudioDecoderConstants.bytesPerSample16)
@@ -189,7 +228,6 @@ private enum AppleAudioDecoder {
     appendLittleEndian(AppleAudioDecoderConstants.bitsPerSample, to: &wav)
     wav.append(contentsOf: AppleAudioDecoderConstants.dataId.utf8)
     appendLittleEndian(dataLength, to: &wav)
-    wav.append(pcmData)
     return wav
   }
 

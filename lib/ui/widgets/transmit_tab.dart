@@ -75,21 +75,38 @@ class _TransmitTabState extends State<TransmitTab> {
   double _carrierHz = TransmitConstants.defaultTxFreqHz;
   double _wpm = TransmitConstants.defaultTxWpm;
 
+  // Cached encoding prevents re-synthesizing WAV PCM on 60fps lamp ticks.
+  String? _cacheSourceText;
+  MorseLanguage? _cacheLanguage;
+  bool? _cacheAutoAbbrev;
+  double? _cacheCarrierHz;
+  double? _cacheWpm;
+  int? _cacheAbbrevCount;
+  List<AbbreviationEntry>? _cacheAbbrevRef;
+  TextCompressionResult? _cachedCompression;
+  EncodedMorseSequence? _cachedEncoded;
+
   @override
   void dispose() {
     _inputController.dispose();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final String rawText = _inputController.text;
-    final String effectiveSourceText = (_language == MorseLanguage.japanese &&
-            _convertedKanaText != null &&
-            _convertedKanaSource == rawText.trim())
-        ? _convertedKanaText!
-        : rawText;
+  ({TextCompressionResult compression, EncodedMorseSequence encoded})
+      _getOrComputeEncoded(String effectiveSourceText) {
+    final bool valid = _cachedCompression != null &&
+        _cachedEncoded != null &&
+        _cacheSourceText == effectiveSourceText &&
+        _cacheLanguage == _language &&
+        _cacheAutoAbbrev == _autoAbbreviate &&
+        _cacheCarrierHz == _carrierHz &&
+        _cacheWpm == _wpm &&
+        _cacheAbbrevCount == widget.abbreviations.length &&
+        identical(_cacheAbbrevRef, widget.abbreviations);
+    if (valid) {
+      return (compression: _cachedCompression!, encoded: _cachedEncoded!);
+    }
+
     final TextCompressionResult compression = _autoAbbreviate
         ? AbbreviationService.compress(
             text: effectiveSourceText,
@@ -108,6 +125,30 @@ class _TransmitTabState extends State<TransmitTab> {
       carrierHz: _carrierHz,
       wpm: _wpm,
     );
+
+    _cacheSourceText = effectiveSourceText;
+    _cacheLanguage = _language;
+    _cacheAutoAbbrev = _autoAbbreviate;
+    _cacheCarrierHz = _carrierHz;
+    _cacheWpm = _wpm;
+    _cacheAbbrevCount = widget.abbreviations.length;
+    _cacheAbbrevRef = widget.abbreviations;
+    _cachedCompression = compression;
+    _cachedEncoded = encoded;
+    return (compression: compression, encoded: encoded);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final String rawText = _inputController.text;
+    final String effectiveSourceText = (_language == MorseLanguage.japanese &&
+            _convertedKanaText != null &&
+            _convertedKanaSource == rawText.trim())
+        ? _convertedKanaText!
+        : rawText;
+    final (:TextCompressionResult compression, :EncodedMorseSequence encoded) =
+        _getOrComputeEncoded(effectiveSourceText);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(AppConstants.spacingMd),
@@ -315,6 +356,42 @@ class _TransmitTabState extends State<TransmitTab> {
                 });
               },
             ),
+            Wrap(
+              spacing: AppConstants.spacingXs,
+              runSpacing: AppConstants.spacingXxs,
+              children: <Widget>[
+                ChoiceChip(
+                  label: const Text(UiStrings.wpmPresetSlow),
+                  selected: _wpm.round() ==
+                      TransmitConstants.txWpmPresetSlow.round(),
+                  onSelected: (_) {
+                    setState(() {
+                      _wpm = TransmitConstants.txWpmPresetSlow;
+                    });
+                  },
+                ),
+                ChoiceChip(
+                  label: const Text(UiStrings.wpmPresetStandard),
+                  selected: _wpm.round() ==
+                      TransmitConstants.txWpmPresetStandard.round(),
+                  onSelected: (_) {
+                    setState(() {
+                      _wpm = TransmitConstants.txWpmPresetStandard;
+                    });
+                  },
+                ),
+                ChoiceChip(
+                  label: const Text(UiStrings.wpmPresetFast),
+                  selected: _wpm.round() ==
+                      TransmitConstants.txWpmPresetFast.round(),
+                  onSelected: (_) {
+                    setState(() {
+                      _wpm = TransmitConstants.txWpmPresetFast;
+                    });
+                  },
+                ),
+              ],
+            ),
             const SizedBox(height: AppConstants.spacingSm),
             Wrap(
               spacing: AppConstants.spacingXs,
@@ -396,6 +473,19 @@ class _TransmitTabState extends State<TransmitTab> {
                 ),
               ),
             ),
+            if (_language == MorseLanguage.japanese &&
+                (encoded.normalizedText.contains(MorseTables.dakutenMark) ||
+                    encoded.normalizedText
+                        .contains(MorseTables.handakutenMark))) ...<Widget>[
+              const SizedBox(height: AppConstants.spacingXxs),
+              Text(
+                UiStrings.dakutenNoteLabel,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface
+                      .withValues(alpha: AppConstants.opacityMuted),
+                ),
+              ),
+            ],
             if (compression.hasMatches) ...<Widget>[
               const SizedBox(height: AppConstants.spacingXs),
               Wrap(

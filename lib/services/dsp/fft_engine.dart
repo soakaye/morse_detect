@@ -1,39 +1,40 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fftea/fftea.dart';
+
 import '../../constants/math_constants.dart';
 import '../../constants/signal_constants.dart';
 
-/// Pure-Dart radix-2 Cooley-Tukey FFT and spectral utility functions.
+/// FFT and spectral utility functions backed by SIMD-optimized `package:fftea`.
 abstract final class FftEngine {
   /// Returns the smallest power of two greater than or equal to [length].
   static int nextPowerOfTwo(int length) {
     int size = SignalConstants.minPowerOfTwo;
     while (size < length) {
-      size <<= MathConstants.intOne;
+      size <<= 1;
     }
     return size;
   }
 
-  /// Generates a periodic Hann window of length [size].
+  /// Generates a symmetric Hann window of length [size].
   static Float64List hannWindow(int size) {
     final Float64List window = Float64List(size);
-    if (size <= MathConstants.intOne) {
-      if (size == MathConstants.intOne) {
-        window[0] = MathConstants.doubleOne;
+    if (size <= 1) {
+      if (size == 1) {
+        window[0] = 1.0;
       }
       return window;
     }
-    final double denominator = (size - MathConstants.intOne).toDouble();
+    final double denominator = (size - 1).toDouble();
     for (int index = 0; index < size; index++) {
       final double phase = MathConstants.twoPi * index / denominator;
-      window[index] =
-          MathConstants.doubleHalf * (MathConstants.doubleOne - math.cos(phase));
+      window[index] = 0.5 * (1.0 - math.cos(phase));
     }
     return window;
   }
 
-  /// Performs an in-place radix-2 FFT (or inverse FFT when [inverse] is true).
+  /// Performs an in-place FFT (or inverse FFT when [inverse] is true).
   ///
   /// Both [real] and [imag] must share the same power-of-two length.
   static void transformInPlace(
@@ -42,65 +43,26 @@ abstract final class FftEngine {
     bool inverse = false,
   }) {
     final int n = real.length;
-    if (n <= MathConstants.intOne) {
+    if (n <= 1) {
       return;
     }
 
-    int bitReversed = 0;
-    for (int i = MathConstants.intOne; i < n; i++) {
-      int bit = n >> MathConstants.intOne;
-      while ((bitReversed & bit) != 0) {
-        bitReversed ^= bit;
-        bit >>= MathConstants.intOne;
-      }
-      bitReversed ^= bit;
-      if (i < bitReversed) {
-        final double tempRe = real[i];
-        real[i] = real[bitReversed];
-        real[bitReversed] = tempRe;
-
-        final double tempIm = imag[i];
-        imag[i] = imag[bitReversed];
-        imag[bitReversed] = tempIm;
-      }
+    final Float64x2List complex = Float64x2List(n);
+    for (int i = 0; i < n; i++) {
+      complex[i] = Float64x2(real[i], imag[i]);
     }
 
-    final double directionSign =
-        inverse ? MathConstants.doubleOne : MathConstants.doubleMinusOne;
-
-    for (int len = MathConstants.intTwo; len <= n; len <<= MathConstants.intOne) {
-      final double angle = directionSign * MathConstants.twoPi / len;
-      final double wLenRe = math.cos(angle);
-      final double wLenIm = math.sin(angle);
-      final int halfLen = len >> MathConstants.intOne;
-
-      for (int i = 0; i < n; i += len) {
-        double wRe = MathConstants.doubleOne;
-        double wIm = 0.0;
-        for (int j = 0; j < halfLen; j++) {
-          final int evenIdx = i + j;
-          final int oddIdx = evenIdx + halfLen;
-          final double oddRe = real[oddIdx] * wRe - imag[oddIdx] * wIm;
-          final double oddIm = real[oddIdx] * wIm + imag[oddIdx] * wRe;
-
-          real[oddIdx] = real[evenIdx] - oddRe;
-          imag[oddIdx] = imag[evenIdx] - oddIm;
-          real[evenIdx] += oddRe;
-          imag[evenIdx] += oddIm;
-
-          final double nextWRe = wRe * wLenRe - wIm * wLenIm;
-          wIm = wRe * wLenIm + wIm * wLenRe;
-          wRe = nextWRe;
-        }
-      }
-    }
-
+    final FFT fft = FFT(n);
     if (inverse) {
-      final double invN = MathConstants.doubleOne / n;
-      for (int i = 0; i < n; i++) {
-        real[i] *= invN;
-        imag[i] *= invN;
-      }
+      fft.inPlaceInverseFft(complex);
+    } else {
+      fft.inPlaceFft(complex);
+    }
+
+    for (int i = 0; i < n; i++) {
+      final Float64x2 value = complex[i];
+      real[i] = value.x;
+      imag[i] = value.y;
     }
   }
 
@@ -109,13 +71,11 @@ abstract final class FftEngine {
     final Float64List real = Float64List(fftSize);
     final Float64List imag = Float64List(fftSize);
     final int copyLength = math.min(signal.length, fftSize);
-    for (int index = 0; index < copyLength; index++) {
-      real[index] = signal[index];
-    }
+    real.setRange(0, copyLength, signal);
 
     transformInPlace(real, imag);
 
-    final int binCount = (fftSize ~/ MathConstants.intTwo) + MathConstants.intOne;
+    final int binCount = (fftSize ~/ 2) + 1;
     final Float64List magnitudes = Float64List(binCount);
     for (int bin = 0; bin < binCount; bin++) {
       final double re = real[bin];

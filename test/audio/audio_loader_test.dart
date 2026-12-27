@@ -137,5 +137,49 @@ void main() {
         TestConstants.fakeUrlValid,
       ]);
     });
+
+    test('enforces HTTPS for non-localhost URLs and allows localhost HTTP',
+        () async {
+      final AudioBuffer synthetic = SyntheticMorseGenerator.generate(
+        pattern: TestConstants.patternSos,
+      );
+      final Uint8List wavBytes = WavCodec.encodeMonoPcm16(
+        synthetic.samples,
+        synthetic.sampleRateHz,
+      );
+      final MockClient mockHttp = MockClient((http.Request request) async {
+        return http.Response.bytes(
+          wavBytes,
+          AudioConstants.httpStatusOk,
+          headers: <String, String>{
+            AudioConstants.contentTypeHeader: AudioConstants.wavMimeType,
+          },
+        );
+      });
+      final AudioLoader loader = AudioLoader(httpClient: mockHttp);
+      addTearDown(loader.dispose);
+
+      await expectLater(
+        loader.loadFromUrl(url: 'http://example.com/sample.wav'),
+        throwsFormatException,
+      );
+
+      final AudioBuffer localBuffer = await loader.loadFromUrl(
+        url: 'http://localhost:8080/sample.wav',
+      );
+      expect(localBuffer.samples.length, synthetic.samples.length);
+    });
+
+    test('rejects WebM bytes on platforms without native WebM decoding', () async {
+      final AudioLoader loader = AudioLoader();
+      addTearDown(loader.dispose);
+      final Uint8List nonWav = Uint8List.fromList(<int>[0x1A, 0x45, 0xDF, 0xA3]);
+      if (Platform.isMacOS || Platform.isIOS || Platform.isWindows || Platform.isLinux) {
+        await expectLater(
+          loader.loadFromBytes(bytes: nonWav, sourceLabel: 'clip.webm'),
+          throwsFormatException,
+        );
+      }
+    });
   });
 }

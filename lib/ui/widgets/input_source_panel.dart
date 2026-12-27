@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../constants/app_constants.dart';
 import '../../constants/ui_strings.dart';
 import '../../services/audio/demo_morse_synthesizer.dart';
+import '../theme/app_l10n.dart';
 
 /// Input source mode selector (local audio file or remote audio/media URL).
 enum InputSourceMode {
@@ -95,7 +96,7 @@ class InputSourcePanel extends StatelessWidget {
                 ),
                 const SizedBox(width: AppConstants.spacingXs),
                 Text(
-                  UiStrings.inputSourceHeader,
+                  context.tr(UiStrings.inputSourceHeader),
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
@@ -104,16 +105,16 @@ class InputSourcePanel extends StatelessWidget {
             ),
             const SizedBox(height: AppConstants.spacingSm),
             SegmentedButton<InputSourceMode>(
-              segments: const <ButtonSegment<InputSourceMode>>[
+              segments: <ButtonSegment<InputSourceMode>>[
                 ButtonSegment<InputSourceMode>(
                   value: InputSourceMode.file,
-                  label: Text(UiStrings.tabAudioFile),
-                  icon: Icon(Icons.folder_open),
+                  label: Text(context.tr(UiStrings.tabAudioFile)),
+                  icon: const Icon(Icons.folder_open),
                 ),
                 ButtonSegment<InputSourceMode>(
                   value: InputSourceMode.url,
-                  label: Text(UiStrings.tabAudioUrl),
-                  icon: Icon(Icons.link),
+                  label: Text(context.tr(UiStrings.tabAudioUrl)),
+                  icon: const Icon(Icons.link),
                 ),
               ],
               selected: <InputSourceMode>{mode},
@@ -127,49 +128,71 @@ class InputSourcePanel extends StatelessWidget {
             ),
             const SizedBox(height: AppConstants.spacingMd),
             if (mode == InputSourceMode.file)
-              _buildFileSelector(theme)
+              _buildFileSelector(context, theme)
             else
               TextField(
                 controller: urlController,
                 enabled: !isBusy,
                 keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: UiStrings.urlFieldLabel,
-                  hintText: UiStrings.urlFieldHint,
-                  prefixIcon: Icon(Icons.public),
+                decoration: InputDecoration(
+                  labelText: context.tr(UiStrings.urlFieldLabel),
+                  hintText: context.tr(UiStrings.urlFieldHint),
+                  prefixIcon: const Icon(Icons.public),
                 ),
               ),
-            const SizedBox(height: AppConstants.spacingSm),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    controller: clipStartController,
-                    enabled: !isBusy,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: UiStrings.clipStartLabel,
-                      hintText: UiStrings.optionalHint,
-                    ),
+            const SizedBox(height: AppConstants.spacingXs),
+            Theme(
+              data: theme.copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(
+                  top: AppConstants.spacingXs,
+                  bottom: AppConstants.spacingXs,
+                ),
+                title: Text(
+                  context.tr(UiStrings.clipRangeOptionalLabel),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: theme.colorScheme.onSurface
+                        .withValues(alpha: AppConstants.opacityMuted),
                   ),
                 ),
-                const SizedBox(width: AppConstants.spacingSm),
-                Expanded(
-                  child: TextField(
-                    controller: clipDurationController,
-                    enabled: !isBusy,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: UiStrings.clipDurationLabel,
-                      hintText: UiStrings.optionalHint,
-                    ),
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: clipStartController,
+                          enabled: !isBusy,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: context.tr(UiStrings.clipStartLabel),
+                            hintText: context.tr(UiStrings.optionalHint),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppConstants.spacingSm),
+                      Expanded(
+                        child: TextField(
+                          controller: clipDurationController,
+                          enabled: !isBusy,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: context.tr(UiStrings.clipDurationLabel),
+                            hintText: context.tr(UiStrings.optionalHint),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-            const SizedBox(height: AppConstants.spacingMd),
+            const SizedBox(height: AppConstants.spacingXs),
             SizedBox(
               height: AppConstants.buttonMinHeight,
               child: FilledButton.icon(
@@ -184,17 +207,19 @@ class InputSourcePanel extends StatelessWidget {
                       )
                     : const Icon(Icons.analytics_outlined),
                 label: Text(
-                  isBusy ? UiStrings.analyzingStatus : UiStrings.analyzeButton,
+                  isBusy
+                      ? context.tr(UiStrings.analyzingStatus)
+                      : context.tr(UiStrings.analyzeButton),
                 ),
               ),
             ),
             if (showDemoSelector && demoOptions.isNotEmpty) ...<Widget>[
               const SizedBox(height: AppConstants.spacingSm),
               InputDecorator(
-                decoration: const InputDecoration(
-                  labelText: UiStrings.demoSampleSelectorLabel,
+                decoration: InputDecoration(
+                  labelText: context.tr(UiStrings.demoSampleSelectorLabel),
                   isDense: true,
-                  contentPadding: EdgeInsets.symmetric(
+                  contentPadding: const EdgeInsets.symmetric(
                     horizontal: AppConstants.spacingXs,
                     vertical: AppConstants.spacingXxs,
                   ),
@@ -237,7 +262,7 @@ class InputSourcePanel extends StatelessWidget {
                   Icons.science_outlined,
                   size: AppConstants.iconSizeSm,
                 ),
-                label: const Text(UiStrings.loadDemoSampleButton),
+                label: Text(context.tr(UiStrings.loadDemoSampleButton)),
               ),
             ],
           ],
@@ -246,7 +271,7 @@ class InputSourcePanel extends StatelessWidget {
     );
   }
 
-  Widget _buildFileSelector(ThemeData theme) {
+  Widget _buildFileSelector(BuildContext context, ThemeData theme) {
     final bool hasFile =
         selectedFileLabel != null && selectedFileLabel!.isNotEmpty;
     return Column(
@@ -255,7 +280,7 @@ class InputSourcePanel extends StatelessWidget {
         OutlinedButton.icon(
           onPressed: isBusy ? null : onPickFile,
           icon: const Icon(Icons.upload_file),
-          label: const Text(UiStrings.selectAudioFileButton),
+          label: Text(context.tr(UiStrings.selectAudioFileButton)),
         ),
         const SizedBox(height: AppConstants.spacingXs),
         Container(
@@ -265,7 +290,9 @@ class InputSourcePanel extends StatelessWidget {
             borderRadius: BorderRadius.circular(AppConstants.radiusSm),
           ),
           child: Text(
-            hasFile ? selectedFileLabel! : UiStrings.noFileSelectedHint,
+            hasFile
+                ? selectedFileLabel!
+                : context.tr(UiStrings.noFileSelectedHint),
             maxLines: AppConstants.maxLinesTwo,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(

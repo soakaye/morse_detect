@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
 
 import '../../constants/audio_constants.dart';
-import '../../constants/math_constants.dart';
 import '../../constants/ui_strings.dart';
 import '../../models/audio_buffer.dart';
 import '../platform_io.dart';
@@ -60,7 +60,7 @@ class AudioLoader {
 
     final String extension = _extractExtension(sourceLabel);
     if (extension.isNotEmpty &&
-        !AudioConstants.supportedExtensions.contains(extension)) {
+        !PlatformIo.supportedAudioExtensions.contains(extension)) {
       throw const FormatException(UiStrings.errorUnsupportedFormat);
     }
 
@@ -81,12 +81,16 @@ class AudioLoader {
       bytes: bytes,
       fileName: '${AudioConstants.downloadedAudioFilePrefix}$suffix',
     );
-    return _decodeCompressedFileToBuffer(
-      inputPath: rawPath,
-      sourceLabel: sourceLabel,
-      clipStartSec: clipStartSec,
-      clipDurationSec: clipDurationSec,
-    );
+    try {
+      return await _decodeCompressedFileToBuffer(
+        inputPath: rawPath,
+        sourceLabel: sourceLabel,
+        clipStartSec: clipStartSec,
+        clipDurationSec: clipDurationSec,
+      );
+    } finally {
+      await PlatformIo.deleteTempFileParent(rawPath);
+    }
   }
 
   /// Loads a local audio file from [filePath] into a mono [AudioBuffer].
@@ -100,10 +104,10 @@ class AudioLoader {
       throw const FormatException(UiStrings.errorEmptyFilePath);
     }
 
-    final String label = _extractFileName(trimmedPath);
+    final String label = p.basename(trimmedPath);
     final String extension = _extractExtension(trimmedPath);
     if (extension.isNotEmpty &&
-        !AudioConstants.supportedExtensions.contains(extension)) {
+        !PlatformIo.supportedAudioExtensions.contains(extension)) {
       throw const FormatException(UiStrings.errorUnsupportedFormat);
     }
 
@@ -125,7 +129,7 @@ class AudioLoader {
     );
   }
 
-  /// Loads audio from a direct HTTP/HTTPS audio URL or a YouTube media URL.
+  /// Loads audio from a direct HTTPS audio URL (or HTTP localhost) or YouTube URL.
   Future<AudioBuffer> loadFromUrl({
     required String url,
     double? clipStartSec,
@@ -143,15 +147,25 @@ class AudioLoader {
       throw const FormatException(UiStrings.errorInvalidUrlScheme);
     }
 
+    final String host = parsedUri.host.toLowerCase();
+    if (parsedUri.scheme == AudioConstants.httpScheme &&
+        !AudioConstants.localhostHosts.contains(host)) {
+      throw const FormatException(UiStrings.errorHttpsRequired);
+    }
+
     if (_isYoutubeUrl(parsedUri)) {
       final String rawPath =
           await PlatformIo.downloadYoutubeAudioToTempFile(trimmedUrl);
-      return _decodeCompressedFileToBuffer(
-        inputPath: rawPath,
-        sourceLabel: trimmedUrl,
-        clipStartSec: clipStartSec,
-        clipDurationSec: clipDurationSec,
-      );
+      try {
+        return await _decodeCompressedFileToBuffer(
+          inputPath: rawPath,
+          sourceLabel: trimmedUrl,
+          clipStartSec: clipStartSec,
+          clipDurationSec: clipDurationSec,
+        );
+      } finally {
+        await PlatformIo.deleteTempFileParent(rawPath);
+      }
     }
 
     return _loadDirectAudioUrl(
@@ -224,12 +238,16 @@ class AudioLoader {
       fileName: '${AudioConstants.downloadedAudioFilePrefix}$suffix',
     );
 
-    return _decodeCompressedFileToBuffer(
-      inputPath: rawPath,
-      sourceLabel: label,
-      clipStartSec: clipStartSec,
-      clipDurationSec: clipDurationSec,
-    );
+    try {
+      return await _decodeCompressedFileToBuffer(
+        inputPath: rawPath,
+        sourceLabel: label,
+        clipStartSec: clipStartSec,
+        clipDurationSec: clipDurationSec,
+      );
+    } finally {
+      await PlatformIo.deleteTempFileParent(rawPath);
+    }
   }
 
   Future<AudioBuffer> _decodeCompressedFileToBuffer({
@@ -239,25 +257,29 @@ class AudioLoader {
     double? clipDurationSec,
   }) async {
     final String decodedPath = await PlatformIo.allocateTempWavPath();
-    await _nativeDecoder.decodeToWav(
-      inputPath: inputPath,
-      outputPath: decodedPath,
-      startSec: clipStartSec,
-      durationSec: clipDurationSec,
-    );
-    final Uint8List wavBytes = await PlatformIo.readFileBytes(decodedPath);
-    final AudioBuffer decoded = WavCodec.decodeBytes(
-      wavBytes,
-      sourceLabel: sourceLabel,
-    );
-    final double offsetSec =
-        (clipStartSec != null && clipStartSec > 0.0) ? clipStartSec : 0.0;
-    return AudioBuffer(
-      samples: decoded.samples,
-      sampleRateHz: decoded.sampleRateHz,
-      sourceLabel: sourceLabel,
-      baseOffsetSeconds: offsetSec,
-    );
+    try {
+      await _nativeDecoder.decodeToWav(
+        inputPath: inputPath,
+        outputPath: decodedPath,
+        startSec: clipStartSec,
+        durationSec: clipDurationSec,
+      );
+      final Uint8List wavBytes = await PlatformIo.readFileBytes(decodedPath);
+      final AudioBuffer decoded = WavCodec.decodeBytes(
+        wavBytes,
+        sourceLabel: sourceLabel,
+      );
+      final double offsetSec =
+          (clipStartSec != null && clipStartSec > 0.0) ? clipStartSec : 0.0;
+      return AudioBuffer(
+        samples: decoded.samples,
+        sampleRateHz: decoded.sampleRateHz,
+        sourceLabel: sourceLabel,
+        baseOffsetSeconds: offsetSec,
+      );
+    } finally {
+      await PlatformIo.deleteTempFileParent(decodedPath);
+    }
   }
 
   bool _isYoutubeUrl(Uri uri) {
@@ -271,28 +293,19 @@ class AudioLoader {
     return false;
   }
 
-  String _extractFileName(String path) {
-    final int slashIdx = path.lastIndexOf(AudioConstants.pathSeparator);
-    final int backslashIdx = path.lastIndexOf(AudioConstants.windowsSeparator);
-    final int splitIdx = slashIdx > backslashIdx ? slashIdx : backslashIdx;
-    if (splitIdx < 0) {
-      return path;
-    }
-    return path.substring(splitIdx + MathConstants.intOne);
-  }
-
   String _extractExtension(String path) {
-    final String name = _extractFileName(path);
-    final int dotIdx = name.lastIndexOf(AudioConstants.extensionDot);
-    if (dotIdx < 0 || dotIdx == name.length - MathConstants.intOne) {
+    final String rawExt = p.extension(path);
+    if (rawExt.isEmpty) {
       return '';
     }
-    return name.substring(dotIdx + MathConstants.intOne).toLowerCase();
+    return rawExt.startsWith('.')
+        ? rawExt.substring(1).toLowerCase()
+        : rawExt.toLowerCase();
   }
 
   String _inferExtensionFromUriOrHeaders(Uri uri, String? contentType) {
     final String uriExt = _extractExtension(uri.path);
-    if (AudioConstants.supportedExtensions.contains(uriExt)) {
+    if (PlatformIo.supportedAudioExtensions.contains(uriExt)) {
       return uriExt;
     }
     if (contentType != null) {
@@ -302,7 +315,7 @@ class AudioLoader {
           lower.contains(AudioConstants.waveMimeSubtype)) {
         return AudioConstants.wavExtension;
       }
-      for (final String ext in AudioConstants.supportedExtensions) {
+      for (final String ext in PlatformIo.supportedAudioExtensions) {
         if (lower.contains(ext)) {
           return ext;
         }

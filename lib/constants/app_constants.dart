@@ -69,6 +69,10 @@ abstract final class AppConstants {
   static const double opacitySubtle = 0.08;
   static const double opacityMuted = 0.65;
   static const double opacityBorder = 0.22;
+  static const double opacityNavIndicator = 0.16;
+  static const double opacityOutlineDark = 0.45;
+  static const double opacityOutlineLight = 0.60;
+  static const double opacityBorderDark = 0.55;
 
   /// Multi-block timeline and selector card layout constants.
   static const double timelineBarHeight = 36.0;

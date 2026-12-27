@@ -11,6 +11,9 @@ abstract final class TransmitConstants {
   static const double minTxFreqHz = 300.0;
   static const double maxTxFreqHz = 2000.0;
   static const double defaultTxWpm = 18.0;
+  static const double txWpmPresetSlow = 12.0;
+  static const double txWpmPresetStandard = 18.0;
+  static const double txWpmPresetFast = 25.0;
   static const double minTxWpm = 5.0;
   static const double maxTxWpm = 40.0;
   static const int txSampleRateHz = 22050;
@@ -66,6 +69,7 @@ abstract final class TransmitConstants {
   static const double chatMinListHeight = 280.0;
   static const double chatComposerMaxLines = 3;
   static const int chatComposerMaxLinesInt = 3;
+  static const int chatScrollAnimationMs = 220;
   static const int transmitInputMinLines = 3;
   static const int transmitInputMaxLines = 6;
   static const int hourMinutePadWidth = 2;

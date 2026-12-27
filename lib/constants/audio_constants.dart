@@ -1,6 +1,6 @@
 /// Audio file, WAV container, network, and external tool constants.
 abstract final class AudioConstants {
-  /// Supported audio file extensions without leading dot.
+  /// Supported audio file extensions without leading dot (Android & Web).
   static const List<String> supportedExtensions = <String>[
     'wav',
     'mp3',
@@ -12,8 +12,34 @@ abstract final class AudioConstants {
     'opus',
   ];
 
+  /// Natively supported audio extensions on Apple platforms (macOS / iOS).
+  static const List<String> appleSupportedExtensions = <String>[
+    'wav',
+    'mp3',
+    'm4a',
+    'aac',
+    'flac',
+  ];
+
+  /// Natively supported audio extensions on Windows (Media Foundation).
+  static const List<String> windowsSupportedExtensions = <String>[
+    'wav',
+    'mp3',
+    'm4a',
+    'aac',
+    'flac',
+  ];
+
+  /// Natively supported audio extensions on Linux without external decoders.
+  static const List<String> linuxSupportedExtensions = <String>[
+    'wav',
+  ];
+
   /// WAV file extension without leading dot.
   static const String wavExtension = 'wav';
+
+  /// JSON file extension without leading dot.
+  static const String jsonExtension = 'json';
 
   /// Dot prefix for file extension matching.
   static const String extensionDot = '.';
@@ -116,22 +142,18 @@ abstract final class AudioConstants {
   static const String pathSeparator = '/';
   static const String windowsSeparator = r'\';
 
-  /// External CLI decoder fallback constants (desktop).
-  static const String ffmpegExecutable = 'ffmpeg';
-  static const List<String> ffmpegFallbackPaths = <String>[
-    '/opt/homebrew/bin/ffmpeg',
-    '/usr/local/bin/ffmpeg',
+  /// Localhost hostnames permitted over plain HTTP for local testing.
+  static const List<String> localhostHosts = <String>[
+    'localhost',
+    '127.0.0.1',
+    '::1',
   ];
-  static const String ffmpegOverwriteFlag = '-y';
-  static const String ffmpegInputFlag = '-i';
-  static const String ffmpegStartFlag = '-ss';
-  static const String ffmpegDurationFlag = '-t';
-  static const String ffmpegChannelsFlag = '-ac';
-  static const String ffmpegMonoChannelArg = '1';
-  static const String ffmpegAudioCodecFlag = '-c:a';
-  static const String ffmpegPcm16Codec = 'pcm_s16le';
-  static const String ffmpegFormatFlag = '-f';
-  static const int processSuccessExitCode = 0;
+
+  /// Default extension fallback when downloaded stream container name is empty.
+  static const String defaultDownloadExtension = 'bin';
+
+  /// Regex stripping unsafe characters from downloaded file extensions.
+  static const String alphanumericSanitizePattern = r'[^a-zA-Z0-9]';
 
   /// Default synthetic sample rate for test audio generation.
   static const int defaultSampleRateHz = 44100;
