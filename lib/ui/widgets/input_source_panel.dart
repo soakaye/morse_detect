@@ -1,0 +1,206 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../constants/app_constants.dart';
+import '../../constants/ui_strings.dart';
+
+/// Input source mode selector (local audio file or remote audio/media URL).
+enum InputSourceMode {
+  /// Local audio file picked from the device filesystem.
+  file,
+
+  /// Remote direct audio URL or supported media stream URL.
+  url,
+}
+
+/// Panel allowing users to choose an audio file or enter an audio URL with
+/// optional clip bounds and trigger analysis.
+class InputSourcePanel extends StatelessWidget {
+  /// Creates an [InputSourcePanel].
+  const InputSourcePanel({
+    super.key,
+    required this.mode,
+    required this.selectedFilePath,
+    required this.urlController,
+    required this.clipStartController,
+    required this.clipDurationController,
+    required this.isBusy,
+    required this.onModeChanged,
+    required this.onPickFile,
+    required this.onAnalyze,
+  });
+
+  /// Currently active input mode.
+  final InputSourceMode mode;
+
+  /// Selected local audio file path, if any.
+  final String? selectedFilePath;
+
+  /// Controller for the remote audio/media URL field.
+  final TextEditingController urlController;
+
+  /// Controller for optional clip start offset in seconds.
+  final TextEditingController clipStartController;
+
+  /// Controller for optional clip duration in seconds.
+  final TextEditingController clipDurationController;
+
+  /// Whether audio loading or DSP analysis is currently running.
+  final bool isBusy;
+
+  /// Called when switching between file and URL modes.
+  final ValueChanged<InputSourceMode> onModeChanged;
+
+  /// Called when the user taps the file chooser button.
+  final VoidCallback onPickFile;
+
+  /// Called when the user taps the primary analyze button.
+  final VoidCallback onAnalyze;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(AppConstants.spacingMd),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(
+                  Icons.audiotrack,
+                  size: AppConstants.iconSizeMd,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: AppConstants.spacingXs),
+                Text(
+                  UiStrings.inputSourceHeader,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppConstants.spacingSm),
+            SegmentedButton<InputSourceMode>(
+              segments: const <ButtonSegment<InputSourceMode>>[
+                ButtonSegment<InputSourceMode>(
+                  value: InputSourceMode.file,
+                  label: Text(UiStrings.tabAudioFile),
+                  icon: Icon(Icons.folder_open),
+                ),
+                ButtonSegment<InputSourceMode>(
+                  value: InputSourceMode.url,
+                  label: Text(UiStrings.tabAudioUrl),
+                  icon: Icon(Icons.link),
+                ),
+              ],
+              selected: <InputSourceMode>{mode},
+              onSelectionChanged: isBusy
+                  ? null
+                  : (Set<InputSourceMode> selection) {
+                      if (selection.isNotEmpty) {
+                        onModeChanged(selection.first);
+                      }
+                    },
+            ),
+            const SizedBox(height: AppConstants.spacingMd),
+            if (mode == InputSourceMode.file)
+              _buildFileSelector(theme)
+            else
+              TextField(
+                controller: urlController,
+                enabled: !isBusy,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: UiStrings.urlFieldLabel,
+                  hintText: UiStrings.urlFieldHint,
+                  prefixIcon: Icon(Icons.public),
+                ),
+              ),
+            const SizedBox(height: AppConstants.spacingSm),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextField(
+                    controller: clipStartController,
+                    enabled: !isBusy,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: UiStrings.clipStartLabel,
+                      hintText: UiStrings.optionalHint,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppConstants.spacingSm),
+                Expanded(
+                  child: TextField(
+                    controller: clipDurationController,
+                    enabled: !isBusy,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: UiStrings.clipDurationLabel,
+                      hintText: UiStrings.optionalHint,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppConstants.spacingMd),
+            SizedBox(
+              height: AppConstants.buttonMinHeight,
+              child: FilledButton.icon(
+                onPressed: isBusy ? null : onAnalyze,
+                icon: isBusy
+                    ? const SizedBox(
+                        width: AppConstants.progressIndicatorSize,
+                        height: AppConstants.progressIndicatorSize,
+                        child: CircularProgressIndicator(
+                          strokeWidth: AppConstants.progressStrokeWidth,
+                        ),
+                      )
+                    : const Icon(Icons.analytics_outlined),
+                label: Text(
+                  isBusy ? UiStrings.analyzingStatus : UiStrings.analyzeButton,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFileSelector(ThemeData theme) {
+    final bool hasFile =
+        selectedFilePath != null && selectedFilePath!.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        OutlinedButton.icon(
+          onPressed: isBusy ? null : onPickFile,
+          icon: const Icon(Icons.upload_file),
+          label: const Text(UiStrings.selectAudioFileButton),
+        ),
+        const SizedBox(height: AppConstants.spacingXs),
+        Container(
+          padding: const EdgeInsets.all(AppConstants.spacingSm),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(AppConstants.radiusSm),
+          ),
+          child: Text(
+            hasFile ? selectedFilePath! : UiStrings.noFileSelectedHint,
+            maxLines: AppConstants.maxLinesTwo,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontFamily: hasFile ? AppConstants.monospaceFontFamily : null,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

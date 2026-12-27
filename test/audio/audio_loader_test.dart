@@ -1,0 +1,88 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:morse_detect/constants/audio_constants.dart';
+import 'package:morse_detect/models/audio_buffer.dart';
+import 'package:morse_detect/services/audio/audio_loader.dart';
+import 'package:morse_detect/services/audio/wav_codec.dart';
+
+import '../fixtures/synthetic_morse_generator.dart';
+import '../test_constants.dart';
+
+void main() {
+  group('AudioLoader', () {
+    test('loads local WAV file and direct HTTP WAV URL cleanly', () async {
+      final AudioBuffer synthetic = SyntheticMorseGenerator.generate(
+        pattern: TestConstants.patternSos,
+      );
+      final Uint8List wavBytes = WavCodec.encodeMonoPcm16(
+        synthetic.samples,
+        synthetic.sampleRateHz,
+      );
+
+      final Directory tempDir =
+          await Directory.systemTemp.createTemp(AudioConstants.tempSessionPrefix);
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final String wavPath =
+          '${tempDir.path}${AudioConstants.pathSeparator}${TestConstants.testSourceLabel}';
+      await File(wavPath).writeAsBytes(wavBytes, flush: true);
+
+      final MockClient mockHttp = MockClient((http.Request request) async {
+        return http.Response.bytes(
+          wavBytes,
+          AudioConstants.httpStatusOk,
+          headers: <String, String>{
+            AudioConstants.contentTypeHeader: AudioConstants.wavMimeType,
+          },
+        );
+      });
+
+      final AudioLoader loader = AudioLoader(
+        httpClient: mockHttp,
+        tempDirProvider: () async => tempDir,
+      );
+      addTearDown(loader.dispose);
+
+      final AudioBuffer fromFile = await loader.loadFromFile(filePath: wavPath);
+      expect(fromFile.sampleRateHz, synthetic.sampleRateHz);
+      expect(fromFile.samples.length, synthetic.samples.length);
+
+      final AudioBuffer fromUrl = await loader.loadFromUrl(
+        url: TestConstants.fakeUrlValid,
+      );
+      expect(fromUrl.sampleRateHz, synthetic.sampleRateHz);
+      expect(fromUrl.samples.length, synthetic.samples.length);
+    });
+
+    test('validates empty path, unsupported extension, and invalid URL scheme',
+        () async {
+      final AudioLoader loader = AudioLoader();
+      addTearDown(loader.dispose);
+
+      await expectLater(
+        loader.loadFromFile(filePath: ''),
+        throwsFormatException,
+      );
+      await expectLater(
+        loader.loadFromFile(filePath: TestConstants.fakeUnsupportedFilePath),
+        throwsFormatException,
+      );
+      await expectLater(
+        loader.loadFromUrl(url: ''),
+        throwsFormatException,
+      );
+      await expectLater(
+        loader.loadFromUrl(url: TestConstants.fakeUrlInvalidScheme),
+        throwsFormatException,
+      );
+    });
+  });
+}

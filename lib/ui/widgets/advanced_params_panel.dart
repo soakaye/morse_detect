@@ -1,0 +1,288 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../constants/app_constants.dart';
+import '../../constants/math_constants.dart';
+import '../../constants/signal_constants.dart';
+import '../../constants/ui_strings.dart';
+import '../../models/analysis_config.dart';
+
+/// Collapsible configuration panel for DSP, surrounding margin, and timing
+/// overrides with instant re-analysis support.
+class AdvancedParamsPanel extends StatelessWidget {
+  /// Creates an [AdvancedParamsPanel].
+  const AdvancedParamsPanel({
+    super.key,
+    required this.config,
+    required this.carrierController,
+    required this.windowStartController,
+    required this.windowEndController,
+    required this.minPulseController,
+    required this.dashThresholdController,
+    required this.charGapController,
+    required this.wordGapController,
+    required this.canReanalyze,
+    required this.isBusy,
+    required this.onConfigChanged,
+    required this.onReanalyze,
+    required this.onResetDefaults,
+  });
+
+  /// Active DSP configuration.
+  final AnalysisConfig config;
+
+  /// Controller for optional carrier frequency override (Hz).
+  final TextEditingController carrierController;
+
+  /// Controller for manual window start offset (s).
+  final TextEditingController windowStartController;
+
+  /// Controller for manual window end offset (s).
+  final TextEditingController windowEndController;
+
+  /// Controller for minimum pulse duration (ms).
+  final TextEditingController minPulseController;
+
+  /// Controller for manual dash threshold (ms).
+  final TextEditingController dashThresholdController;
+
+  /// Controller for manual character gap threshold (ms).
+  final TextEditingController charGapController;
+
+  /// Controller for manual word gap threshold (ms).
+  final TextEditingController wordGapController;
+
+  /// Whether a decoded audio buffer is cached and ready for instant re-analysis.
+  final bool canReanalyze;
+
+  /// Whether analysis is currently in progress.
+  final bool isBusy;
+
+  /// Notifies parent when toggles or sliders update [AnalysisConfig].
+  final ValueChanged<AnalysisConfig> onConfigChanged;
+
+  /// Triggers fast re-analysis using the cached PCM audio buffer.
+  final VoidCallback onReanalyze;
+
+  /// Resets all parameters back to default constants.
+  final VoidCallback onResetDefaults;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Card(
+      child: ExpansionTile(
+        leading: Icon(
+          Icons.tune,
+          size: AppConstants.iconSizeMd,
+          color: theme.colorScheme.primary,
+        ),
+        title: Text(
+          UiStrings.advancedParametersHeader,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(
+          AppConstants.spacingMd,
+          0.0,
+          AppConstants.spacingMd,
+          AppConstants.spacingMd,
+        ),
+        children: <Widget>[
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(UiStrings.autoWindowLabel),
+            value: config.autoDetectWindow,
+            onChanged: isBusy
+                ? null
+                : (bool val) {
+                    onConfigChanged(config.copyWith(autoDetectWindow: val));
+                  },
+          ),
+          if (config.autoDetectWindow) ...<Widget>[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                const Text(UiStrings.contextMarginLabel),
+                Text(
+                  '${config.contextMarginSec.toStringAsFixed(MathConstants.decimalsTwo)}${UiStrings.unitSeconds}',
+                  style: const TextStyle(
+                    fontFamily: AppConstants.monospaceFontFamily,
+                  ),
+                ),
+              ],
+            ),
+            Slider(
+              value: config.contextMarginSec.clamp(
+                SignalConstants.minContextMarginSec,
+                SignalConstants.maxContextMarginSec,
+              ),
+              min: SignalConstants.minContextMarginSec,
+              max: SignalConstants.maxContextMarginSec,
+              onChanged: isBusy
+                  ? null
+                  : (double val) {
+                      onConfigChanged(config.copyWith(contextMarginSec: val));
+                    },
+            ),
+          ] else ...<Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextField(
+                    controller: windowStartController,
+                    enabled: !isBusy,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: UiStrings.windowStartLabel,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppConstants.spacingSm),
+                Expanded(
+                  child: TextField(
+                    controller: windowEndController,
+                    enabled: !isBusy,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: UiStrings.windowEndLabel,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppConstants.spacingSm),
+          ],
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: TextField(
+                  controller: carrierController,
+                  enabled: !isBusy,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: UiStrings.carrierFreqOverrideLabel,
+                    hintText: UiStrings.autoDetectHint,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppConstants.spacingSm),
+              Expanded(
+                child: TextField(
+                  controller: minPulseController,
+                  enabled: !isBusy,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: UiStrings.minPulseMsLabel,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppConstants.spacingSm),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              const Text(UiStrings.thresholdRatioLabel),
+              Text(
+                '${(config.thresholdRatio * MathConstants.doubleOneHundred).toStringAsFixed(MathConstants.decimalsZero)}${UiStrings.unitPercent}',
+                style: const TextStyle(
+                  fontFamily: AppConstants.monospaceFontFamily,
+                ),
+              ),
+            ],
+          ),
+          Slider(
+            value: config.thresholdRatio.clamp(
+              SignalConstants.minThresholdRatio,
+              SignalConstants.maxThresholdRatio,
+            ),
+            min: SignalConstants.minThresholdRatio,
+            max: SignalConstants.maxThresholdRatio,
+            onChanged: isBusy
+                ? null
+                : (double val) {
+                    onConfigChanged(config.copyWith(thresholdRatio: val));
+                  },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(UiStrings.autoTimingLabel),
+            value: config.autoDetectTiming,
+            onChanged: isBusy
+                ? null
+                : (bool val) {
+                    onConfigChanged(config.copyWith(autoDetectTiming: val));
+                  },
+          ),
+          if (!config.autoDetectTiming) ...<Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextField(
+                    controller: dashThresholdController,
+                    enabled: !isBusy,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: UiStrings.dashThresholdMsLabel,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppConstants.spacingXs),
+                Expanded(
+                  child: TextField(
+                    controller: charGapController,
+                    enabled: !isBusy,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: UiStrings.charGapMsLabel,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppConstants.spacingXs),
+                Expanded(
+                  child: TextField(
+                    controller: wordGapController,
+                    enabled: !isBusy,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: UiStrings.wordGapMsLabel,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppConstants.spacingSm),
+          ],
+          const SizedBox(height: AppConstants.spacingXs),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: isBusy ? null : onResetDefaults,
+                  child: const Text(UiStrings.resetDefaultsButton),
+                ),
+              ),
+              if (canReanalyze) ...<Widget>[
+                const SizedBox(width: AppConstants.spacingSm),
+                Expanded(
+                  child: FilledButton.tonal(
+                    onPressed: isBusy ? null : onReanalyze,
+                    child: const Text(UiStrings.reanalyzeButton),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

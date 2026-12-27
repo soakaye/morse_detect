@@ -1,0 +1,458 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import '../../constants/math_constants.dart';
+import '../../constants/signal_constants.dart';
+import '../../constants/ui_strings.dart';
+import '../../models/analysis_config.dart';
+import '../../models/audio_buffer.dart';
+import '../../models/waveform_plot_data.dart';
+import 'butterworth_filter.dart';
+import 'fft_engine.dart';
+import 'hilbert_envelope.dart';
+import 'spectrogram_builder.dart';
+
+/// Intermediate DSP output containing filtered envelopes, surrounding segment,
+/// isolated audio samples, and plot-ready decimated arrays.
+class ProcessedSignal {
+  /// Creates a [ProcessedSignal].
+  const ProcessedSignal({
+    required this.carrierFrequencyHz,
+    required this.surroundingSegment,
+    required this.smoothedEnvelope,
+    required this.isolatedSamples,
+    required this.windowStartSec,
+    required this.windowEndSec,
+    required this.signalStartSec,
+    required this.signalEndSec,
+    required this.plotData,
+  });
+
+  /// Detected or manually specified carrier frequency in Hertz.
+  final double carrierFrequencyHz;
+
+  /// Raw audio samples spanning the surrounding display window.
+  final Float64List surroundingSegment;
+
+  /// Smoothed Hilbert bandpass envelope aligned with [surroundingSegment].
+  final Float64List smoothedEnvelope;
+
+  /// Wide-bandpass isolated Morse audio samples normalized for playback.
+  final Float64List isolatedSamples;
+
+  /// Track timestamp at the start of the surrounding window in seconds.
+  final double windowStartSec;
+
+  /// Track timestamp at the end of the surrounding window in seconds.
+  final double windowEndSec;
+
+  /// Track timestamp where the detected Morse burst starts in seconds.
+  final double signalStartSec;
+
+  /// Track timestamp where the detected Morse burst ends in seconds.
+  final double signalEndSec;
+
+  /// Decimated waveform, envelope, and spectrogram payload for rendering.
+  final WaveformPlotData plotData;
+}
+
+/// Core signal processor implementing carrier detection, surrounding window
+/// localization, bandpass envelope extraction, and visualization decimation.
+abstract final class SignalProcessor {
+  /// Detects the dominant single-tone carrier frequency in [[minHz], [maxHz]].
+  static double detectCarrierFrequency({
+    required Float64List samples,
+    required int sampleRateHz,
+    double minHz = SignalConstants.defaultMinCarrierHz,
+    double maxHz = SignalConstants.defaultMaxCarrierHz,
+  }) {
+    if (samples.length < SignalConstants.minAnalysisSamples) {
+      throw const FormatException(UiStrings.errorAudioTooShort);
+    }
+
+    final int fftSize = FftEngine.nextPowerOfTwo(samples.length);
+    final Float64List magnitudes =
+        FftEngine.realMagnitudeSpectrum(samples, fftSize);
+    final double freqStep = sampleRateHz / fftSize;
+
+    final int minBin = math.max(
+      MathConstants.intOne,
+      (minHz / freqStep).ceil(),
+    );
+    final int maxBin = math.min(
+      magnitudes.length - MathConstants.intOne,
+      (maxHz / freqStep).floor(),
+    );
+
+    if (minBin >= maxBin) {
+      return minHz;
+    }
+
+    int peakBin = minBin;
+    double peakMag = magnitudes[minBin];
+    for (int bin = minBin + MathConstants.intOne; bin <= maxBin; bin++) {
+      if (magnitudes[bin] > peakMag) {
+        peakMag = magnitudes[bin];
+        peakBin = bin;
+      }
+    }
+
+    return peakBin * freqStep;
+  }
+
+  /// Processes [buffer] according to [config] and produces the surrounding
+  /// waveform, smoothed bandpass envelope, spectrogram, and isolated audio.
+  static ProcessedSignal process({
+    required AudioBuffer buffer,
+    required AnalysisConfig config,
+  }) {
+    final Float64List allSamples = buffer.samples;
+    final int sampleRateHz = buffer.sampleRateHz;
+    if (allSamples.length < SignalConstants.minAnalysisSamples) {
+      throw const FormatException(UiStrings.errorAudioTooShort);
+    }
+
+    int startSample = 0;
+    int endSample = allSamples.length;
+    double carrierHz;
+    double signalStartSec;
+    double signalEndSec;
+
+    if (!config.autoDetectWindow &&
+        (config.windowStartSec != null || config.windowEndSec != null)) {
+      final double reqStart = config.windowStartSec ?? 0.0;
+      final double reqEnd = config.windowEndSec ?? buffer.durationSeconds;
+      if (reqEnd <= reqStart) {
+        throw const FormatException(UiStrings.errorInvalidWindowBounds);
+      }
+      startSample = math.max(0, (reqStart * sampleRateHz).floor());
+      endSample = math.min(allSamples.length, (reqEnd * sampleRateHz).ceil());
+      if (endSample - startSample < SignalConstants.minAnalysisSamples) {
+        throw const FormatException(UiStrings.errorAudioTooShort);
+      }
+      final Float64List manualSlice = _slice(allSamples, startSample, endSample);
+      carrierHz = config.carrierFreqOverrideHz ??
+          detectCarrierFrequency(
+            samples: manualSlice,
+            sampleRateHz: sampleRateHz,
+            minHz: config.minCarrierHz,
+            maxHz: config.maxCarrierHz,
+          );
+      signalStartSec = buffer.baseOffsetSeconds + startSample / sampleRateHz;
+      signalEndSec = buffer.baseOffsetSeconds + endSample / sampleRateHz;
+    } else {
+      carrierHz = config.carrierFreqOverrideHz ??
+          detectCarrierFrequency(
+            samples: allSamples,
+            sampleRateHz: sampleRateHz,
+            minHz: config.minCarrierHz,
+            maxHz: config.maxCarrierHz,
+          );
+
+      final Float64List fullEnvelope = _extractSmoothedEnvelope(
+        samples: allSamples,
+        sampleRateHz: sampleRateHz,
+        carrierHz: carrierHz,
+      );
+      final _SampleSpan activeSpan = _locateActiveSpan(
+        envelope: fullEnvelope,
+        sampleRateHz: sampleRateHz,
+        thresholdRatio: config.thresholdRatio,
+        minPulseMs: config.minPulseMs,
+      );
+
+      signalStartSec =
+          buffer.baseOffsetSeconds + activeSpan.startSample / sampleRateHz;
+      signalEndSec =
+          buffer.baseOffsetSeconds + activeSpan.endSample / sampleRateHz;
+
+      final int marginSamples =
+          (config.contextMarginSec * sampleRateHz).round();
+      startSample = math.max(0, activeSpan.startSample - marginSamples);
+      endSample = math.min(
+        allSamples.length,
+        activeSpan.endSample + marginSamples,
+      );
+      if (endSample - startSample < SignalConstants.minAnalysisSamples) {
+        startSample = 0;
+        endSample = allSamples.length;
+      }
+    }
+
+    final Float64List segment = _slice(allSamples, startSample, endSample);
+    final double windowStartSec =
+        buffer.baseOffsetSeconds + startSample / sampleRateHz;
+    final double windowEndSec =
+        buffer.baseOffsetSeconds + endSample / sampleRateHz;
+
+    final Float64List smoothedEnvelope = _extractSmoothedEnvelope(
+      samples: segment,
+      sampleRateHz: sampleRateHz,
+      carrierHz: carrierHz,
+    );
+
+    final Float64List isolatedRaw = ButterworthFilter.bandpassFiltfilt(
+      signal: segment,
+      sampleRateHz: sampleRateHz,
+      lowCutHz: carrierHz - SignalConstants.wideBandpassHalfWidthHz,
+      highCutHz: carrierHz + SignalConstants.wideBandpassHalfWidthHz,
+    );
+    final Float64List isolatedSamples = _normalizePeak(
+      isolatedRaw,
+      SignalConstants.isolatedAudioPeakGain,
+    );
+
+    double envelopePeak = 0.0;
+    for (int i = 0; i < smoothedEnvelope.length; i++) {
+      if (smoothedEnvelope[i] > envelopePeak) {
+        envelopePeak = smoothedEnvelope[i];
+      }
+    }
+    final double envelopeThreshold = envelopePeak * config.thresholdRatio;
+
+    final _DecimatedMinMax rawDecimated = _decimateMinMax(
+      samples: segment,
+      sampleRateHz: sampleRateHz,
+      startOffsetSec: windowStartSec,
+      maxBuckets: SignalConstants.maxWaveformDisplayPoints,
+    );
+    final _DecimatedLine envDecimated = _decimateMaxEnvelope(
+      samples: smoothedEnvelope,
+      sampleRateHz: sampleRateHz,
+      startOffsetSec: windowStartSec,
+      maxPoints: SignalConstants.maxEnvelopeDisplayPoints,
+    );
+
+    final SpectrogramGrid spectrogram = SpectrogramBuilder.compute(
+      segment: segment,
+      sampleRateHz: sampleRateHz,
+      startOffsetSec: windowStartSec,
+      carrierFreqHz: carrierHz,
+    );
+
+    final WaveformPlotData plotData = WaveformPlotData(
+      windowStartSec: windowStartSec,
+      windowEndSec: windowEndSec,
+      signalStartSec: signalStartSec,
+      signalEndSec: signalEndSec,
+      waveformTimesSec: rawDecimated.timesSec,
+      waveformMinValues: rawDecimated.minValues,
+      waveformMaxValues: rawDecimated.maxValues,
+      envelopeTimesSec: envDecimated.timesSec,
+      envelopeValues: envDecimated.values,
+      envelopeThreshold: envelopeThreshold,
+      envelopePeak: envelopePeak,
+      spectrogramTimesSec: spectrogram.timesSec,
+      spectrogramFreqsHz: spectrogram.freqsHz,
+      spectrogramDbMatrix: spectrogram.dbMatrix,
+      spectrogramDisplayMaxHz: spectrogram.displayMaxHz,
+    );
+
+    return ProcessedSignal(
+      carrierFrequencyHz: carrierHz,
+      surroundingSegment: segment,
+      smoothedEnvelope: smoothedEnvelope,
+      isolatedSamples: isolatedSamples,
+      windowStartSec: windowStartSec,
+      windowEndSec: windowEndSec,
+      signalStartSec: signalStartSec,
+      signalEndSec: signalEndSec,
+      plotData: plotData,
+    );
+  }
+
+  static Float64List _extractSmoothedEnvelope({
+    required Float64List samples,
+    required int sampleRateHz,
+    required double carrierHz,
+  }) {
+    final Float64List narrowFiltered = ButterworthFilter.bandpassFiltfilt(
+      signal: samples,
+      sampleRateHz: sampleRateHz,
+      lowCutHz: carrierHz - SignalConstants.narrowBandpassHalfWidthHz,
+      highCutHz: carrierHz + SignalConstants.narrowBandpassHalfWidthHz,
+    );
+    final Float64List analyticEnvelope =
+        HilbertEnvelope.computeEnvelope(narrowFiltered);
+    final int smoothSamples = math.max(
+      MathConstants.intOne,
+      (SignalConstants.envelopeSmoothWindowSec * sampleRateHz).round(),
+    );
+    return HilbertEnvelope.smoothMovingAverage(analyticEnvelope, smoothSamples);
+  }
+
+  static _SampleSpan _locateActiveSpan({
+    required Float64List envelope,
+    required int sampleRateHz,
+    required double thresholdRatio,
+    required double minPulseMs,
+  }) {
+    double maxVal = 0.0;
+    for (int i = 0; i < envelope.length; i++) {
+      if (envelope[i] > maxVal) {
+        maxVal = envelope[i];
+      }
+    }
+    if (maxVal <= MathConstants.normEpsilon) {
+      return _SampleSpan(startSample: 0, endSample: envelope.length);
+    }
+
+    final double threshold = maxVal *
+        math.min(thresholdRatio, SignalConstants.autoRegionActiveRatio);
+    final int minRunSamples = math.max(
+      SignalConstants.autoRegionMinSamples,
+      ((minPulseMs / MathConstants.millisecondsPerSecond) * sampleRateHz)
+          .round(),
+    );
+
+    int firstActive = MathConstants.intMinusOne;
+    int lastActive = MathConstants.intMinusOne;
+    int runStart = MathConstants.intMinusOne;
+
+    for (int i = 0; i < envelope.length; i++) {
+      final bool isActive = envelope[i] > threshold;
+      if (isActive && runStart < 0) {
+        runStart = i;
+      } else if (!isActive && runStart >= 0) {
+        final int runLen = i - runStart;
+        if (runLen >= minRunSamples) {
+          if (firstActive < 0) {
+            firstActive = runStart;
+          }
+          lastActive = i;
+        }
+        runStart = MathConstants.intMinusOne;
+      }
+    }
+    if (runStart >= 0 && envelope.length - runStart >= minRunSamples) {
+      if (firstActive < 0) {
+        firstActive = runStart;
+      }
+      lastActive = envelope.length;
+    }
+
+    if (firstActive < 0 || lastActive <= firstActive) {
+      return _SampleSpan(startSample: 0, endSample: envelope.length);
+    }
+    return _SampleSpan(startSample: firstActive, endSample: lastActive);
+  }
+
+  static Float64List _slice(Float64List source, int start, int end) {
+    final int len = math.max(0, end - start);
+    final Float64List out = Float64List(len);
+    for (int i = 0; i < len; i++) {
+      out[i] = source[start + i];
+    }
+    return out;
+  }
+
+  static Float64List _normalizePeak(Float64List source, double targetGain) {
+    double maxAbs = 0.0;
+    for (int i = 0; i < source.length; i++) {
+      final double absVal = source[i].abs();
+      if (absVal > maxAbs) {
+        maxAbs = absVal;
+      }
+    }
+    final double scale = targetGain / (maxAbs + MathConstants.normEpsilon);
+    final Float64List out = Float64List(source.length);
+    for (int i = 0; i < source.length; i++) {
+      out[i] = source[i] * scale;
+    }
+    return out;
+  }
+
+  static _DecimatedMinMax _decimateMinMax({
+    required Float64List samples,
+    required int sampleRateHz,
+    required double startOffsetSec,
+    required int maxBuckets,
+  }) {
+    final int n = samples.length;
+    final int buckets = math.min(n, maxBuckets);
+    final Float64List times = Float64List(buckets);
+    final Float64List mins = Float64List(buckets);
+    final Float64List maxs = Float64List(buckets);
+
+    for (int b = 0; b < buckets; b++) {
+      final int startIdx = (b * n) ~/ buckets;
+      final int endIdx = math.max(
+        startIdx + MathConstants.intOne,
+        ((b + MathConstants.intOne) * n) ~/ buckets,
+      );
+      double minVal = samples[startIdx];
+      double maxVal = samples[startIdx];
+      for (int i = startIdx + MathConstants.intOne; i < endIdx && i < n; i++) {
+        final double val = samples[i];
+        if (val < minVal) {
+          minVal = val;
+        }
+        if (val > maxVal) {
+          maxVal = val;
+        }
+      }
+      final double midSample =
+          (startIdx + endIdx) * MathConstants.doubleHalf;
+      times[b] = startOffsetSec + midSample / sampleRateHz;
+      mins[b] = minVal;
+      maxs[b] = maxVal;
+    }
+
+    return _DecimatedMinMax(timesSec: times, minValues: mins, maxValues: maxs);
+  }
+
+  static _DecimatedLine _decimateMaxEnvelope({
+    required Float64List samples,
+    required int sampleRateHz,
+    required double startOffsetSec,
+    required int maxPoints,
+  }) {
+    final int n = samples.length;
+    final int count = math.min(n, maxPoints);
+    final Float64List times = Float64List(count);
+    final Float64List values = Float64List(count);
+
+    for (int b = 0; b < count; b++) {
+      final int startIdx = (b * n) ~/ count;
+      final int endIdx = math.max(
+        startIdx + MathConstants.intOne,
+        ((b + MathConstants.intOne) * n) ~/ count,
+      );
+      double maxVal = samples[startIdx];
+      for (int i = startIdx + MathConstants.intOne; i < endIdx && i < n; i++) {
+        if (samples[i] > maxVal) {
+          maxVal = samples[i];
+        }
+      }
+      final double midSample =
+          (startIdx + endIdx) * MathConstants.doubleHalf;
+      times[b] = startOffsetSec + midSample / sampleRateHz;
+      values[b] = maxVal;
+    }
+
+    return _DecimatedLine(timesSec: times, values: values);
+  }
+}
+
+class _SampleSpan {
+  const _SampleSpan({required this.startSample, required this.endSample});
+  final int startSample;
+  final int endSample;
+}
+
+class _DecimatedMinMax {
+  const _DecimatedMinMax({
+    required this.timesSec,
+    required this.minValues,
+    required this.maxValues,
+  });
+  final Float64List timesSec;
+  final Float64List minValues;
+  final Float64List maxValues;
+}
+
+class _DecimatedLine {
+  const _DecimatedLine({required this.timesSec, required this.values});
+  final Float64List timesSec;
+  final Float64List values;
+}
