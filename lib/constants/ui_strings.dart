@@ -293,4 +293,28 @@ abstract final class UiStrings {
   static const String jsonKeyAbbrevVersion = 'version';
   static const String jsonKeyAbbrevItems = 'items';
   static const int abbrevSchemaVersion = 1;
+
+  /// Multi-block extraction UI labels and JSON export keys.
+  static const String detectedBlocksHeader = 'Detected Morse Blocks';
+  static const String blockLabelPrefix = 'Block #';
+  static const String blockOfSeparator = ' / ';
+  static const String blockTimeRangeSeparator = ' - ';
+  static const String allBlocksSummaryTitle =
+      'Combined Transcript (All Blocks)';
+  static const String copyCombinedEnglishTooltip = 'Copy combined English';
+  static const String copyCombinedJapaneseTooltip = 'Copy combined Japanese';
+  static const String blockMinGapLabel = 'Block Split Gap';
+  static const String blockMinPulsesLabel = 'Min Pulses / Block';
+  static const String pulseCountSuffix = ' pulses';
+  static const String blockTimelineLabel = 'Track Timeline';
+  static const String midDotSeparator = '|';
+  static const String newlineSeparator = '\n';
+  static const String jsonKeyTotalDurationSec = 'total_duration_sec';
+  static const String jsonKeyBaseOffsetSec = 'base_offset_sec';
+  static const String jsonKeyBlockCount = 'block_count';
+  static const String jsonKeyBlocks = 'blocks';
+  static const String jsonKeyBlockIndex = 'block_index';
+  static const String jsonKeyCombinedMorsePattern = 'combined_morse_pattern';
+  static const String jsonKeyCombinedInternational = 'combined_international';
+  static const String jsonKeyCombinedWabun = 'combined_wabun';
 }

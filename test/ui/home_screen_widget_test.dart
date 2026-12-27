@@ -12,15 +12,29 @@ import 'package:morse_detect/models/audio_buffer.dart';
 import 'package:morse_detect/models/morse_language.dart';
 import 'package:morse_detect/services/analysis_pipeline.dart';
 import 'package:morse_detect/services/audio/audio_playback_service.dart';
+import 'package:morse_detect/services/audio/demo_morse_synthesizer.dart';
 import 'package:morse_detect/services/audio/mic_recorder_service.dart';
 import 'package:morse_detect/services/morse/abbreviation_repository.dart';
 import 'package:morse_detect/services/morse/morse_encoder.dart';
 import 'package:morse_detect/ui/screens/home_screen.dart';
 import 'package:morse_detect/ui/theme/app_theme.dart';
 import 'package:morse_detect/ui/widgets/conversation_tab.dart';
+import 'package:morse_detect/ui/widgets/detected_blocks_panel.dart';
 import 'package:morse_detect/ui/widgets/signal_lamp_widget.dart';
 
 import '../test_constants.dart';
+
+class _SyncAnalysisPipeline extends AnalysisPipeline {
+  const _SyncAnalysisPipeline();
+
+  @override
+  Future<AnalysisResult> analyze({
+    required AudioBuffer buffer,
+    required AnalysisConfig config,
+  }) async {
+    return AnalysisPipeline.runSync(buffer: buffer, config: config);
+  }
+}
 
 class _NoOpPlaybackService implements AudioPlaybackService {
   @override
@@ -54,9 +68,14 @@ class _NoOpPlaybackService implements AudioPlaybackService {
 }
 
 class _FakeMicRecorderService implements MicRecorderService {
+  _FakeMicRecorderService({Stream<AudioBuffer>? autoCommitStream})
+      : _autoCommitStream =
+            autoCommitStream ?? const Stream<AudioBuffer>.empty();
+
+  final Stream<AudioBuffer> _autoCommitStream;
+
   @override
-  Stream<AudioBuffer> get autoCommitStream =>
-      const Stream<AudioBuffer>.empty();
+  Stream<AudioBuffer> get autoCommitStream => _autoCommitStream;
 
   @override
   Future<void> cancel() async {}
@@ -213,6 +232,111 @@ void main() {
         );
         expect(find.text(UiStrings.addAbbreviationButton), findsOneWidget);
       }
+
+      tester.view.resetPhysicalSize();
+    });
+
+    testWidgets(
+        'displays DetectedBlocksPanel for 2-block QSO and switches active block',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(
+        TestConstants.desktopViewportWidth,
+        TestConstants.desktopViewportHeight,
+      );
+      tester.view.devicePixelRatio = MathConstants.doubleOne;
+
+      final AudioBuffer demoBuffer = DemoMorseSynthesizer.createDemoBuffer();
+      final AnalysisResult result = AnalysisPipeline.runSync(
+        buffer: demoBuffer,
+        config: const AnalysisConfig(),
+      );
+      expect(result.blockCount, 2);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: HomeScreen(
+            isDarkMode: true,
+            onToggleTheme: () {},
+            playbackService: _NoOpPlaybackService(),
+            micRecorderService: _FakeMicRecorderService(),
+            abbreviationRepository: _inMemoryRepo(),
+            initialBuffer: demoBuffer,
+            initialResult: result,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(DetectedBlocksPanel), findsOneWidget);
+      expect(find.text('${UiStrings.blockLabelPrefix}1'), findsOneWidget);
+      expect(find.text('${UiStrings.blockLabelPrefix}2'), findsOneWidget);
+      expect(find.text(UiStrings.allBlocksSummaryTitle), findsOneWidget);
+
+      await tester.tap(find.text('${UiStrings.blockLabelPrefix}2'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          '${UiStrings.blockLabelPrefix}2${UiStrings.blockOfSeparator}2',
+        ),
+        findsOneWidget,
+      );
+
+      tester.view.resetPhysicalSize();
+    });
+
+    testWidgets(
+        'splits multi-block Conversation RX into bubbles and inspects Block #2',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(
+        TestConstants.desktopViewportWidth,
+        TestConstants.desktopViewportHeight,
+      );
+      tester.view.devicePixelRatio = MathConstants.doubleOne;
+
+      final StreamController<AudioBuffer> rxController =
+          StreamController<AudioBuffer>.broadcast();
+      addTearDown(rxController.close);
+      final AudioBuffer demoBuffer = DemoMorseSynthesizer.createDemoBuffer();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: HomeScreen(
+            isDarkMode: true,
+            onToggleTheme: () {},
+            analysisPipeline: const _SyncAnalysisPipeline(),
+            playbackService: _NoOpPlaybackService(),
+            micRecorderService: _FakeMicRecorderService(
+              autoCommitStream: rxController.stream,
+            ),
+            abbreviationRepository: _inMemoryRepo(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text(UiStrings.tabConversation));
+      await tester.pumpAndSettle();
+
+      rxController.add(demoBuffer);
+      await tester.pumpAndSettle();
+
+      expect(find.text(UiStrings.sourceBadgeMic), findsNWidgets(2));
+      final Finder inspectButtons = find.text(UiStrings.inspectWaveformButton);
+      expect(inspectButtons, findsNWidgets(2));
+
+      await tester.ensureVisible(inspectButtons.last);
+      await tester.tap(inspectButtons.last);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(DetectedBlocksPanel), findsOneWidget);
+      expect(
+        find.text(
+          '${UiStrings.blockLabelPrefix}2${UiStrings.blockOfSeparator}2',
+        ),
+        findsOneWidget,
+      );
 
       tester.view.resetPhysicalSize();
     });

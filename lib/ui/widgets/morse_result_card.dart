@@ -5,24 +5,32 @@ import '../../constants/chart_constants.dart';
 import '../../constants/math_constants.dart';
 import '../../constants/ui_strings.dart';
 import '../../models/abbreviation_transform_result.dart';
-import '../../models/analysis_result.dart';
+import '../../models/morse_block_result.dart';
 import '../../models/morse_decode_result.dart';
 
 /// Displays detected Morse patterns alongside International and Japanese Wabun
 /// decoded text, expanded sentences with abbreviation annotations, telemetry
-/// badges, and copy-to-clipboard actions.
+/// badges, and copy-to-clipboard actions for a single extracted block.
 class MorseResultCard extends StatelessWidget {
   /// Creates a [MorseResultCard].
   const MorseResultCard({
     super.key,
-    required this.result,
+    required this.block,
+    required this.sampleRateHz,
     required this.onCopyText,
+    this.totalBlockCount = MathConstants.intOne,
     this.englishExpansion,
     this.japaneseExpansion,
   });
 
-  /// Completed analysis result to present.
-  final AnalysisResult result;
+  /// Extracted Morse block result to present.
+  final MorseBlockResult block;
+
+  /// Audio sample rate of the source track in Hertz.
+  final int sampleRateHz;
+
+  /// Total number of blocks extracted from the source track.
+  final int totalBlockCount;
 
   /// Callback invoked when the user copies a decoded string.
   final ValueChanged<String> onCopyText;
@@ -36,7 +44,7 @@ class MorseResultCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final MorseDecodeResult decode = result.decodeResult;
+    final MorseDecodeResult decode = block.decodeResult;
 
     return Card(
       child: Padding(
@@ -60,6 +68,17 @@ class MorseResultCard extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (totalBlockCount > MathConstants.intOne)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      '${UiStrings.blockLabelPrefix}${block.blockIndex + MathConstants.intOne}${UiStrings.blockOfSeparator}$totalBlockCount',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontFamily: AppConstants.monospaceFontFamily,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
               ],
             ),
             const SizedBox(height: AppConstants.spacingSm),
@@ -187,9 +206,9 @@ class MorseResultCard extends StatelessWidget {
   }
 
   Widget _buildTelemetryBadges(ThemeData theme) {
-    final MorseDecodeResult decode = result.decodeResult;
+    final MorseDecodeResult decode = block.decodeResult;
     final String spanValue =
-        '${result.plotData.signalStartSec.toStringAsFixed(MathConstants.decimalsTwo)}${UiStrings.unitSecondsCompact}${UiStrings.dashRangeSeparator}${result.plotData.signalEndSec.toStringAsFixed(MathConstants.decimalsTwo)}${UiStrings.unitSecondsCompact}';
+        '${block.plotData.signalStartSec.toStringAsFixed(MathConstants.decimalsTwo)}${UiStrings.unitSecondsCompact}${UiStrings.dashRangeSeparator}${block.plotData.signalEndSec.toStringAsFixed(MathConstants.decimalsTwo)}${UiStrings.unitSecondsCompact}';
     final String speedValue = decode.estimatedWpm > 0.0
         ? '${decode.estimatedWpm.toStringAsFixed(MathConstants.decimalsOne)}${UiStrings.unitWpm}'
         : UiStrings.notAvailable;
@@ -201,11 +220,11 @@ class MorseResultCard extends StatelessWidget {
         _MetricBadge(
           label: UiStrings.metricCarrier,
           value:
-              '${result.carrierFrequencyHz.toStringAsFixed(MathConstants.decimalsOne)}${UiStrings.unitHz}',
+              '${block.carrierFrequencyHz.toStringAsFixed(MathConstants.decimalsOne)}${UiStrings.unitHz}',
         ),
         _MetricBadge(
           label: UiStrings.metricSampleRate,
-          value: '${result.sampleRateHz}${UiStrings.unitHz}',
+          value: '$sampleRateHz${UiStrings.unitHz}',
         ),
         _MetricBadge(
           label: UiStrings.metricSignalSpan,
@@ -217,7 +236,7 @@ class MorseResultCard extends StatelessWidget {
         ),
         _MetricBadge(
           label: UiStrings.metricPulseCount,
-          value: result.pulses.length.toString(),
+          value: block.pulses.length.toString(),
         ),
         _MetricBadge(
           label: UiStrings.metricDashThreshold,

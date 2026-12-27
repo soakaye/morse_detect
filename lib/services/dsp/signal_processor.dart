@@ -10,6 +10,7 @@ import '../../models/waveform_plot_data.dart';
 import 'butterworth_filter.dart';
 import 'fft_engine.dart';
 import 'hilbert_envelope.dart';
+import 'morse_region_detector.dart';
 import 'spectrogram_builder.dart';
 
 /// Intermediate DSP output containing filtered envelopes, surrounding segment,
@@ -59,12 +60,14 @@ class ProcessedSignal {
 /// Core signal processor implementing carrier detection, surrounding window
 /// localization, bandpass envelope extraction, and visualization decimation.
 abstract final class SignalProcessor {
-  /// Detects the dominant single-tone carrier frequency in [[minHz], [maxHz]].
+  /// Detects the dominant single-tone carrier frequency in [[minHz], [maxHz]],
+  /// optionally skipping frequencies in [excludedFreqRanges].
   static double detectCarrierFrequency({
     required Float64List samples,
     required int sampleRateHz,
     double minHz = SignalConstants.defaultMinCarrierHz,
     double maxHz = SignalConstants.defaultMaxCarrierHz,
+    List<FreqExclusionRange> excludedFreqRanges = const <FreqExclusionRange>[],
   }) {
     if (samples.length < SignalConstants.minAnalysisSamples) {
       throw const FormatException(UiStrings.errorAudioTooShort);
@@ -88,16 +91,106 @@ abstract final class SignalProcessor {
       return minHz;
     }
 
-    int peakBin = minBin;
-    double peakMag = magnitudes[minBin];
-    for (int bin = minBin + MathConstants.intOne; bin <= maxBin; bin++) {
+    int peakBin = MathConstants.intMinusOne;
+    double peakMag = MathConstants.doubleMinusOne;
+    for (int bin = minBin; bin <= maxBin; bin++) {
+      final double freqHz = bin * freqStep;
+      if (_isExcludedFreq(freqHz, excludedFreqRanges)) {
+        continue;
+      }
       if (magnitudes[bin] > peakMag) {
         peakMag = magnitudes[bin];
         peakBin = bin;
       }
     }
 
+    if (peakBin < 0) {
+      peakBin = minBin;
+      peakMag = magnitudes[minBin];
+      for (int bin = minBin + MathConstants.intOne; bin <= maxBin; bin++) {
+        if (magnitudes[bin] > peakMag) {
+          peakMag = magnitudes[bin];
+          peakBin = bin;
+        }
+      }
+    }
+
     return peakBin * freqStep;
+  }
+
+  /// Processes a single candidate block spanning [[coreStartSample], [coreEndSample]]
+  /// by refining exact signal boundaries via narrowband Hilbert envelope before
+  /// applying [AnalysisConfig.contextMarginSec].
+  static ProcessedSignal processSpan({
+    required AudioBuffer buffer,
+    required AnalysisConfig config,
+    required int coreStartSample,
+    required int coreEndSample,
+    List<FreqExclusionRange> excludedFreqRanges = const <FreqExclusionRange>[],
+  }) {
+    final Float64List allSamples = buffer.samples;
+    final int sampleRateHz = buffer.sampleRateHz;
+    final int safeStart = math.max(0, math.min(coreStartSample, allSamples.length));
+    final int safeEnd = math.max(safeStart, math.min(coreEndSample, allSamples.length));
+    if (safeEnd - safeStart < SignalConstants.minAnalysisSamples) {
+      return process(buffer: buffer, config: config);
+    }
+
+    final Float64List coreSlice = _slice(allSamples, safeStart, safeEnd);
+    final double carrierHz = config.carrierFreqOverrideHz ??
+        detectCarrierFrequency(
+          samples: coreSlice,
+          sampleRateHz: sampleRateHz,
+          minHz: config.minCarrierHz,
+          maxHz: config.maxCarrierHz,
+          excludedFreqRanges: excludedFreqRanges,
+        );
+
+    final int padSamples = math.max(
+      (SignalConstants.blockScanPaddingSec * sampleRateHz).round(),
+      (config.contextMarginSec * sampleRateHz).round(),
+    );
+    final int scanStart = math.max(0, safeStart - padSamples);
+    final int scanEnd = math.min(allSamples.length, safeEnd + padSamples);
+    final Float64List scanSlice = _slice(allSamples, scanStart, scanEnd);
+
+    final Float64List scanEnvelope = _extractSmoothedEnvelope(
+      samples: scanSlice,
+      sampleRateHz: sampleRateHz,
+      carrierHz: carrierHz,
+    );
+    final _SampleSpan localSpan = _locateActiveSpan(
+      envelope: scanEnvelope,
+      sampleRateHz: sampleRateHz,
+      thresholdRatio: config.thresholdRatio,
+      minPulseMs: config.minPulseMs,
+    );
+
+    final int refinedStart = scanStart + localSpan.startSample;
+    final int refinedEnd = scanStart + localSpan.endSample;
+    final int marginSamples =
+        (config.contextMarginSec * sampleRateHz).round();
+    int windowStartSample = math.max(0, refinedStart - marginSamples);
+    int windowEndSample = math.min(
+      allSamples.length,
+      refinedEnd + marginSamples,
+    );
+    if (windowEndSample - windowStartSample <
+        SignalConstants.minAnalysisSamples) {
+      windowStartSample = safeStart;
+      windowEndSample = safeEnd;
+    }
+
+    return _buildProcessedSegment(
+      buffer: buffer,
+      config: config,
+      carrierHz: carrierHz,
+      startSample: windowStartSample,
+      endSample: windowEndSample,
+      signalStartSec:
+          buffer.baseOffsetSeconds + refinedStart / sampleRateHz,
+      signalEndSec: buffer.baseOffsetSeconds + refinedEnd / sampleRateHz,
+    );
   }
 
   /// Processes [buffer] according to [config] and produces the surrounding
@@ -179,6 +272,40 @@ abstract final class SignalProcessor {
       }
     }
 
+    return _buildProcessedSegment(
+      buffer: buffer,
+      config: config,
+      carrierHz: carrierHz,
+      startSample: startSample,
+      endSample: endSample,
+      signalStartSec: signalStartSec,
+      signalEndSec: signalEndSec,
+    );
+  }
+
+  static bool _isExcludedFreq(
+    double freqHz,
+    List<FreqExclusionRange> excludedFreqRanges,
+  ) {
+    for (final FreqExclusionRange range in excludedFreqRanges) {
+      if (range.contains(freqHz)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static ProcessedSignal _buildProcessedSegment({
+    required AudioBuffer buffer,
+    required AnalysisConfig config,
+    required double carrierHz,
+    required int startSample,
+    required int endSample,
+    required double signalStartSec,
+    required double signalEndSec,
+  }) {
+    final Float64List allSamples = buffer.samples;
+    final int sampleRateHz = buffer.sampleRateHz;
     final Float64List segment = _slice(allSamples, startSample, endSample);
     final double windowStartSec =
         buffer.baseOffsetSeconds + startSample / sampleRateHz;

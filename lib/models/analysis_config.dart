@@ -17,6 +17,8 @@ class AnalysisConfig {
     this.dashThresholdMs = SignalConstants.defaultDashThresholdMs,
     this.charGapMs = SignalConstants.defaultCharGapMs,
     this.wordGapMs = SignalConstants.defaultWordGapMs,
+    this.blockMinGapSec = SignalConstants.defaultBlockMinGapSec,
+    this.blockMinPulses = SignalConstants.defaultBlockMinPulses,
   });
 
   /// Whether to automatically detect the active Morse signal window.
@@ -58,6 +60,12 @@ class AnalysisConfig {
   /// Manual inter-word gap threshold in milliseconds.
   final double wordGapMs;
 
+  /// Minimum silence/non-CW gap in seconds used to split detected blocks.
+  final double blockMinGapSec;
+
+  /// Minimum classified pulse count required to keep an extracted block.
+  final int blockMinPulses;
+
   /// Returns a copy with selectively replaced fields.
   AnalysisConfig copyWith({
     bool? autoDetectWindow,
@@ -76,6 +84,8 @@ class AnalysisConfig {
     double? dashThresholdMs,
     double? charGapMs,
     double? wordGapMs,
+    double? blockMinGapSec,
+    int? blockMinPulses,
   }) {
     return AnalysisConfig(
       autoDetectWindow: autoDetectWindow ?? this.autoDetectWindow,
@@ -94,6 +104,8 @@ class AnalysisConfig {
       dashThresholdMs: dashThresholdMs ?? this.dashThresholdMs,
       charGapMs: charGapMs ?? this.charGapMs,
       wordGapMs: wordGapMs ?? this.wordGapMs,
+      blockMinGapSec: blockMinGapSec ?? this.blockMinGapSec,
+      blockMinPulses: blockMinPulses ?? this.blockMinPulses,
     );
   }
 }

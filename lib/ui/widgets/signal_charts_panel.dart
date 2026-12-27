@@ -5,7 +5,7 @@ import '../../constants/app_constants.dart';
 import '../../constants/chart_constants.dart';
 import '../../constants/math_constants.dart';
 import '../../constants/ui_strings.dart';
-import '../../models/analysis_result.dart';
+import '../../models/morse_block_result.dart';
 import '../../models/pulse_event.dart';
 import '../../services/audio/audio_playback_service.dart';
 import 'envelope_painter.dart';
@@ -18,7 +18,7 @@ class SignalChartsPanel extends StatefulWidget {
   /// Creates a [SignalChartsPanel].
   const SignalChartsPanel({
     super.key,
-    required this.result,
+    required this.block,
     required this.playbackSnapshot,
     required this.onPlaySurrounding,
     required this.onPlayIsolated,
@@ -26,8 +26,8 @@ class SignalChartsPanel extends StatefulWidget {
     required this.onExportIsolatedWav,
   });
 
-  /// Completed analysis result containing plot arrays and detected pulses.
-  final AnalysisResult result;
+  /// Extracted Morse block result containing plot arrays and detected pulses.
+  final MorseBlockResult block;
 
   /// Current audio playback state and playhead position.
   final PlaybackSnapshot playbackSnapshot;
@@ -56,7 +56,7 @@ class _SignalChartsPanelState extends State<SignalChartsPanel> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final AnalysisResult result = widget.result;
+    final MorseBlockResult result = widget.block;
     final double? playheadSec = widget.playbackSnapshot.isPlaying
         ? result.plotData.windowStartSec +
             widget.playbackSnapshot.positionSeconds
@@ -276,7 +276,7 @@ class _SignalChartsPanelState extends State<SignalChartsPanel> {
 
   void _updateHover(double dx, Size size) {
     final double? timeSec =
-        ChartDrawingUtils.xToTime(dx, widget.result.plotData, size);
+        ChartDrawingUtils.xToTime(dx, widget.block.plotData, size);
     if (timeSec != _hoverTimeSec) {
       setState(() {
         _hoverTimeSec = timeSec;
@@ -289,7 +289,7 @@ class _SignalChartsPanelState extends State<SignalChartsPanel> {
     if (t == null) {
       return null;
     }
-    for (final PulseEvent pulse in widget.result.pulses) {
+    for (final PulseEvent pulse in widget.block.pulses) {
       if (t >= pulse.startSec && t <= pulse.endSec) {
         return pulse;
       }

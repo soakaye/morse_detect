@@ -70,6 +70,13 @@ abstract final class AppConstants {
   static const double opacityMuted = 0.65;
   static const double opacityBorder = 0.22;
 
+  /// Multi-block timeline and selector card layout constants.
+  static const double timelineBarHeight = 36.0;
+  static const double timelineMinSegmentWidth = 8.0;
+  static const double blockCardMinWidth = 210.0;
+  static const double blockCardMaxWidth = 260.0;
+  static const double blockListHeight = 112.0;
+
   /// Monospace font family name.
   static const String monospaceFontFamily = 'monospace';
 }

@@ -90,8 +90,8 @@ class ConversationTab extends StatelessWidget {
   /// Replays a message's WAV audio.
   final ValueChanged<ConversationMessage> onReplayMessage;
 
-  /// Navigates to the Analyze tab loaded with an RX message's waveform result.
-  final ValueChanged<AnalysisResult> onInspectWaveform;
+  /// Navigates to the Analyze tab loaded with an RX message's waveform block.
+  final void Function(AnalysisResult result, int blockIndex) onInspectWaveform;
 
   /// Clears all messages in the conversation timeline.
   final VoidCallback onClearHistory;
@@ -127,6 +127,7 @@ class ConversationTab extends StatelessWidget {
                               onInspect: messages[index].analysisResult != null
                                   ? () => onInspectWaveform(
                                         messages[index].analysisResult!,
+                                        messages[index].analysisBlockIndex,
                                       )
                                   : null,
                             );

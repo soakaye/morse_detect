@@ -40,6 +40,7 @@ class ConversationMessage {
     this.replayDurationSec = 0.0,
     this.source,
     this.analysisResult,
+    this.analysisBlockIndex = 0,
   });
 
   /// Unique message identifier.
@@ -80,4 +81,7 @@ class ConversationMessage {
 
   /// Full waveform analysis result for inspecting RX audio in the Analyze tab.
   final AnalysisResult? analysisResult;
+
+  /// Zero-based block index inside [analysisResult] associated with this bubble.
+  final int analysisBlockIndex;
 }

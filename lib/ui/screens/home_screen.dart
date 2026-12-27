@@ -19,6 +19,7 @@ import '../../models/analysis_result.dart';
 import '../../models/audio_buffer.dart';
 import '../../models/conversation_message.dart';
 import '../../models/encoded_morse_sequence.dart';
+import '../../models/morse_block_result.dart';
 import '../../models/morse_language.dart';
 import '../../models/pulse_event.dart';
 import '../../services/analysis_pipeline.dart';
@@ -33,6 +34,7 @@ import '../../services/morse/morse_encoder.dart';
 import '../widgets/abbreviations_tab.dart';
 import '../widgets/advanced_params_panel.dart';
 import '../widgets/conversation_tab.dart';
+import '../widgets/detected_blocks_panel.dart';
 import '../widgets/input_source_panel.dart';
 import '../widgets/morse_result_card.dart';
 import '../widgets/pulse_timing_table.dart';
@@ -130,8 +132,11 @@ class _HomeScreenState extends State<HomeScreen> {
   AnalysisConfig _config = const AnalysisConfig();
   AudioBuffer? _cachedBuffer;
   AnalysisResult? _result;
+  int _selectedBlockIndex = 0;
   String? _errorMessage;
   bool _isBusy = false;
+
+  MorseBlockResult? get _activeBlock => _result?.blockAt(_selectedBlockIndex);
 
   // Conversation tab state.
   MorseLanguage _conversationLanguage = MorseLanguage.english;
@@ -423,9 +428,10 @@ class _HomeScreenState extends State<HomeScreen> {
           onStopTransmit: () => unawaited(_transmitter.stop()),
           onReplayMessage: (ConversationMessage msg) =>
               unawaited(_handleReplayConversationMessage(msg)),
-          onInspectWaveform: (AnalysisResult rxResult) {
+          onInspectWaveform: (AnalysisResult rxResult, int blockIndex) {
             setState(() {
               _result = rxResult;
+              _selectedBlockIndex = blockIndex;
               _selectedTabIndex = TransmitConstants.tabAnalyze;
             });
           },
@@ -620,14 +626,15 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
+    final MorseBlockResult activeBlock = result.blockAt(_selectedBlockIndex);
     final List<AbbreviationEntry> activeAbbrevs = _abbreviationRepo.entries;
     final TextExpansionResult englishExpansion = AbbreviationService.expand(
-      text: result.decodeResult.internationalGrouped,
+      text: activeBlock.decodeResult.internationalGrouped,
       language: MorseLanguage.english,
       entries: activeAbbrevs,
     );
     final TextExpansionResult japaneseExpansion = AbbreviationService.expand(
-      text: result.decodeResult.wabunComposed,
+      text: activeBlock.decodeResult.wabunComposed,
       language: MorseLanguage.japanese,
       entries: activeAbbrevs,
     );
@@ -635,15 +642,30 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        MorseResultCard(
+        DetectedBlocksPanel(
           result: result,
+          selectedBlockIndex: _selectedBlockIndex,
+          abbreviations: activeAbbrevs,
+          onSelectBlock: (int nextIndex) {
+            unawaited(_playbackService.stop());
+            setState(() {
+              _selectedBlockIndex = nextIndex;
+            });
+          },
+          onCopyText: _handleCopyText,
+        ),
+        const SizedBox(height: AppConstants.spacingSm),
+        MorseResultCard(
+          block: activeBlock,
+          sampleRateHz: result.sampleRateHz,
+          totalBlockCount: result.blockCount,
           englishExpansion: englishExpansion,
           japaneseExpansion: japaneseExpansion,
           onCopyText: _handleCopyText,
         ),
         const SizedBox(height: AppConstants.spacingSm),
         SignalChartsPanel(
-          result: result,
+          block: activeBlock,
           playbackSnapshot: _playbackSnapshot,
           onPlaySurrounding: _handlePlaySurrounding,
           onPlayIsolated: _handlePlayIsolated,
@@ -651,7 +673,7 @@ class _HomeScreenState extends State<HomeScreen> {
           onExportIsolatedWav: _handleExportIsolatedWav,
         ),
         const SizedBox(height: AppConstants.spacingSm),
-        PulseTimingTable(pulses: result.pulses),
+        PulseTimingTable(pulses: activeBlock.pulses),
       ],
     );
   }
@@ -762,54 +784,64 @@ class _HomeScreenState extends State<HomeScreen> {
         buffer: buffer,
         config: _buildEffectiveConfig(),
       );
-      final String rawDecoded =
-          _conversationLanguage == MorseLanguage.english
-              ? rxResult.decodeResult.internationalGrouped
-              : rxResult.decodeResult.wabunComposed;
-      final TextExpansionResult expansion = AbbreviationService.expand(
-        text: rawDecoded,
-        language: _conversationLanguage,
-        entries: _abbreviationRepo.entries,
-      );
+      final DateTime receivedAt = DateTime.now();
+      final List<ConversationMessage> incomingMessages =
+          <ConversationMessage>[];
 
-      final double windowStart = rxResult.plotData.windowStartSec;
-      final double windowDuration = rxResult.plotData.windowDurationSec;
-      final List<TransmitPulse> rxReplayPulses = rxResult.pulses
-          .map(
-            (PulseEvent pulse) => TransmitPulse(
-              startSec: (pulse.startSec - windowStart).clamp(0.0, windowDuration),
-              endSec: (pulse.endSec - windowStart).clamp(0.0, windowDuration),
-              symbol: pulse.symbol,
-              isDash: pulse.isDash,
-              charIndex: pulse.groupIndex,
-            ),
-          )
-          .toList(growable: false);
+      for (final MorseBlockResult block in rxResult.effectiveBlocks) {
+        final String rawDecoded =
+            _conversationLanguage == MorseLanguage.english
+                ? block.decodeResult.internationalGrouped
+                : block.decodeResult.wabunComposed;
+        final TextExpansionResult expansion = AbbreviationService.expand(
+          text: rawDecoded,
+          language: _conversationLanguage,
+          entries: _abbreviationRepo.entries,
+        );
 
-      _messageCounter += MathConstants.intOne;
-      final ConversationMessage message = ConversationMessage(
-        id: '${TransmitConstants.messageIdPrefix}$_messageCounter',
-        direction: MessageDirection.received,
-        language: _conversationLanguage,
-        timestamp: DateTime.now(),
-        morsePattern: rxResult.decodeResult.formattedPattern,
-        rawText: rawDecoded.isEmpty
-            ? UiStrings.noMorseDetectedMessage
-            : rawDecoded,
-        expandedSentence: expansion.expandedSentence.isEmpty
-            ? UiStrings.noMorseDetectedMessage
-            : expansion.expandedSentence,
-        annotations: expansion.matches,
-        wavBytes: rxResult.isolatedWavBytes,
-        replayPulses: rxReplayPulses,
-        replayDurationSec: windowDuration,
-        source: source,
-        analysisResult: rxResult,
-      );
+        final double windowStart = block.plotData.windowStartSec;
+        final double windowDuration = block.plotData.windowDurationSec;
+        final List<TransmitPulse> rxReplayPulses = block.pulses
+            .map(
+              (PulseEvent pulse) => TransmitPulse(
+                startSec:
+                    (pulse.startSec - windowStart).clamp(0.0, windowDuration),
+                endSec: (pulse.endSec - windowStart).clamp(0.0, windowDuration),
+                symbol: pulse.symbol,
+                isDash: pulse.isDash,
+                charIndex: pulse.groupIndex,
+              ),
+            )
+            .toList(growable: false);
+
+        _messageCounter += MathConstants.intOne;
+        incomingMessages.add(
+          ConversationMessage(
+            id: '${TransmitConstants.messageIdPrefix}$_messageCounter',
+            direction: MessageDirection.received,
+            language: _conversationLanguage,
+            timestamp: receivedAt,
+            morsePattern: block.decodeResult.formattedPattern,
+            rawText: rawDecoded.isEmpty
+                ? UiStrings.noMorseDetectedMessage
+                : rawDecoded,
+            expandedSentence: expansion.expandedSentence.isEmpty
+                ? UiStrings.noMorseDetectedMessage
+                : expansion.expandedSentence,
+            annotations: expansion.matches,
+            wavBytes: block.isolatedWavBytes,
+            replayPulses: rxReplayPulses,
+            replayDurationSec: windowDuration,
+            source: source,
+            analysisResult: rxResult,
+            analysisBlockIndex: block.blockIndex,
+          ),
+        );
+      }
 
       if (mounted) {
         setState(() {
-          _conversationMessages.add(message);
+          _conversationMessages.addAll(incomingMessages);
         });
       }
     } catch (error) {
@@ -966,6 +998,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _cachedBuffer = demoBuffer;
           _config = effectiveConfig;
           _result = analysisResult;
+          _selectedBlockIndex = 0;
         });
       }
     } catch (error) {
@@ -1031,6 +1064,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _cachedBuffer = buffer;
           _config = effectiveConfig;
           _result = analysisResult;
+          _selectedBlockIndex = 0;
         });
       }
     } catch (error) {
@@ -1069,6 +1103,7 @@ class _HomeScreenState extends State<HomeScreen> {
         setState(() {
           _config = effectiveConfig;
           _result = analysisResult;
+          _selectedBlockIndex = 0;
         });
       }
     } catch (error) {
@@ -1104,12 +1139,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _handlePlaySurrounding() async {
-    final AnalysisResult? result = _result;
-    if (result == null) {
+    final MorseBlockResult? block = _activeBlock;
+    if (block == null) {
       return;
     }
     try {
-      final String? path = result.surroundingWavPath;
+      final String? path = block.surroundingWavPath;
       if (path != null && !kIsWeb) {
         await _playbackService.playFile(
           filePath: path,
@@ -1117,7 +1152,7 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       } else {
         await _playbackService.playBytes(
-          bytes: result.surroundingWavBytes,
+          bytes: block.surroundingWavBytes,
           track: PlaybackTrack.surrounding,
         );
       }
@@ -1127,12 +1162,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _handlePlayIsolated() async {
-    final AnalysisResult? result = _result;
-    if (result == null) {
+    final MorseBlockResult? block = _activeBlock;
+    if (block == null) {
       return;
     }
     try {
-      final String? path = result.isolatedWavPath;
+      final String? path = block.isolatedWavPath;
       if (path != null && !kIsWeb) {
         await _playbackService.playFile(
           filePath: path,
@@ -1140,7 +1175,7 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       } else {
         await _playbackService.playBytes(
-          bytes: result.isolatedWavBytes,
+          bytes: block.isolatedWavBytes,
           track: PlaybackTrack.isolated,
         );
       }
@@ -1154,12 +1189,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _handleExportIsolatedWav() async {
-    final AnalysisResult? result = _result;
-    if (result == null) {
+    final MorseBlockResult? block = _activeBlock;
+    if (block == null) {
       return;
     }
     await _exportBytesWithPicker(
-      bytes: result.isolatedWavBytes,
+      bytes: block.isolatedWavBytes,
       fileName: AudioConstants.isolatedAudioFileName,
       mimeType: AudioConstants.wavMimeType,
       dialogTitle: UiStrings.exportWavTooltip,
@@ -1172,22 +1207,42 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     final List<AbbreviationEntry> activeAbbrevs = _abbreviationRepo.entries;
-    final TextExpansionResult enExp = AbbreviationService.expand(
-      text: result.decodeResult.internationalGrouped,
-      language: MorseLanguage.english,
-      entries: activeAbbrevs,
-    );
-    final TextExpansionResult jaExp = AbbreviationService.expand(
-      text: result.decodeResult.wabunComposed,
-      language: MorseLanguage.japanese,
-      entries: activeAbbrevs,
-    );
+    final List<Map<String, Object>> enrichedBlocks = <Map<String, Object>>[];
+    final List<String> expandedEnLines = <String>[];
+    final List<String> expandedJaLines = <String>[];
+
+    for (final MorseBlockResult block in result.effectiveBlocks) {
+      final TextExpansionResult enExp = AbbreviationService.expand(
+        text: block.decodeResult.internationalGrouped,
+        language: MorseLanguage.english,
+        entries: activeAbbrevs,
+      );
+      final TextExpansionResult jaExp = AbbreviationService.expand(
+        text: block.decodeResult.wabunComposed,
+        language: MorseLanguage.japanese,
+        entries: activeAbbrevs,
+      );
+      if (enExp.expandedSentence.isNotEmpty) {
+        expandedEnLines.add(enExp.expandedSentence);
+      }
+      if (jaExp.expandedSentence.isNotEmpty) {
+        expandedJaLines.add(jaExp.expandedSentence);
+      }
+      enrichedBlocks.add(
+        Map<String, Object>.from(block.toJson())
+          ..[UiStrings.jsonKeyExpandedEnglish] = enExp.expandedSentence
+          ..[UiStrings.jsonKeyExpandedJapanese] = jaExp.expandedSentence,
+      );
+    }
 
     final Map<String, Object> report = Map<String, Object>.from(
       result.toJson(),
     )
-      ..[UiStrings.jsonKeyExpandedEnglish] = enExp.expandedSentence
-      ..[UiStrings.jsonKeyExpandedJapanese] = jaExp.expandedSentence;
+      ..[UiStrings.jsonKeyExpandedEnglish] =
+          expandedEnLines.join(UiStrings.newlineSeparator)
+      ..[UiStrings.jsonKeyExpandedJapanese] =
+          expandedJaLines.join(UiStrings.newlineSeparator)
+      ..[UiStrings.jsonKeyBlocks] = enrichedBlocks;
 
     final JsonEncoder encoder = JsonEncoder.withIndent(
       UiStrings.space * AppConstants.jsonIndentSpaces,

@@ -125,6 +125,62 @@ class AdvancedParamsPanel extends StatelessWidget {
                       onConfigChanged(config.copyWith(contextMarginSec: val));
                     },
             ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                const Text(UiStrings.blockMinGapLabel),
+                Text(
+                  '${config.blockMinGapSec.toStringAsFixed(MathConstants.decimalsOne)}${UiStrings.unitSeconds}',
+                  style: const TextStyle(
+                    fontFamily: AppConstants.monospaceFontFamily,
+                  ),
+                ),
+              ],
+            ),
+            Slider(
+              value: config.blockMinGapSec.clamp(
+                SignalConstants.minBlockMinGapSec,
+                SignalConstants.maxBlockMinGapSec,
+              ),
+              min: SignalConstants.minBlockMinGapSec,
+              max: SignalConstants.maxBlockMinGapSec,
+              onChanged: isBusy
+                  ? null
+                  : (double val) {
+                      onConfigChanged(config.copyWith(blockMinGapSec: val));
+                    },
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                const Text(UiStrings.blockMinPulsesLabel),
+                Text(
+                  config.blockMinPulses.toString(),
+                  style: const TextStyle(
+                    fontFamily: AppConstants.monospaceFontFamily,
+                  ),
+                ),
+              ],
+            ),
+            Slider(
+              value: config.blockMinPulses
+                  .clamp(
+                    SignalConstants.minBlockMinPulses,
+                    SignalConstants.maxBlockMinPulses,
+                  )
+                  .toDouble(),
+              min: SignalConstants.minBlockMinPulses.toDouble(),
+              max: SignalConstants.maxBlockMinPulses.toDouble(),
+              divisions: SignalConstants.maxBlockMinPulses -
+                  SignalConstants.minBlockMinPulses,
+              onChanged: isBusy
+                  ? null
+                  : (double val) {
+                      onConfigChanged(
+                        config.copyWith(blockMinPulses: val.round()),
+                      );
+                    },
+            ),
           ] else ...<Widget>[
             Row(
               children: <Widget>[

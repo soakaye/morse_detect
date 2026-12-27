@@ -74,6 +74,8 @@ abstract final class SignalConstants {
   /// Built-in demo Morse signal synthesis constants (for preview testing).
   static const int demoSampleRateHz = 22050;
   static const double demoCarrierHz = 1046.5;
+  static const double demoBlock2CarrierHz = 740.0;
+  static const double demoInterBlockGapSec = 2.2;
   static const double demoInterferingToneHz = 2350.0;
   static const double demoToneAmplitude = 0.78;
   static const double demoInterferingAmplitude = 0.14;
@@ -82,6 +84,33 @@ abstract final class SignalConstants {
   static const double demoTrailingSilenceSec = 0.75;
   static const double demoRampSec = 0.004;
   static const String demoMorsePattern = '... --- ... / .- .-.- -...';
+  static const String demoBlock1MorsePattern =
+      '- -. -..- / --.- - .... / - --- -.- -.-- --- / --... ...--';
+  static const String demoBlock2MorsePattern =
+      '.-... -... / --. -- / ..-.. .. ..- ---. ..';
   static const String demoSpaceToken = ' ';
   static const String demoWordSlashToken = '/';
+
+  /// Multi-block automatic STFT region extraction parameters.
+  static const double defaultBlockMinGapSec = 1.8;
+  static const double minBlockMinGapSec = 0.5;
+  static const double maxBlockMinGapSec = 10.0;
+  static const int defaultBlockMinPulses = 2;
+  static const int minBlockMinPulses = 1;
+  static const int maxBlockMinPulses = 10;
+  static const double blockFrameTargetSec = 0.025;
+  static const int blockMinFftSize = 256;
+  static const int blockMaxFftSize = 2048;
+  static const double blockMinTonalityRatio = 4.5;
+  static const double blockMinRelativeAmplitude = 0.12;
+  static const double blockCarrierShiftHz = 120.0;
+  static const double blockPitchShiftMinGapSec = 0.35;
+  static const int blockMinActiveFrames = 3;
+  static const double blockSteadyToneOccupancyRatio = 0.85;
+  static const double blockSteadyToneMaxCv = 0.18;
+  static const double blockSteadyToneMinTrackSec = 2.5;
+  static const int blockSteadyToneMaskHalfBins = 2;
+  static const int blockPeakExcludeHalfBins = 2;
+  static const double blockScanPaddingSec = 0.25;
+  static const int blockCarrierHistoryWindow = 8;
 }
