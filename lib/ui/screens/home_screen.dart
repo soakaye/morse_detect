@@ -20,6 +20,7 @@ import '../../models/audio_buffer.dart';
 import '../../models/conversation_message.dart';
 import '../../models/encoded_morse_sequence.dart';
 import '../../models/morse_language.dart';
+import '../../models/pulse_event.dart';
 import '../../services/analysis_pipeline.dart';
 import '../../services/audio/audio_loader.dart';
 import '../../services/audio/audio_playback_service.dart';
@@ -771,6 +772,20 @@ class _HomeScreenState extends State<HomeScreen> {
         entries: _abbreviationRepo.entries,
       );
 
+      final double windowStart = rxResult.plotData.windowStartSec;
+      final double windowDuration = rxResult.plotData.windowDurationSec;
+      final List<TransmitPulse> rxReplayPulses = rxResult.pulses
+          .map(
+            (PulseEvent pulse) => TransmitPulse(
+              startSec: (pulse.startSec - windowStart).clamp(0.0, windowDuration),
+              endSec: (pulse.endSec - windowStart).clamp(0.0, windowDuration),
+              symbol: pulse.symbol,
+              isDash: pulse.isDash,
+              charIndex: pulse.groupIndex,
+            ),
+          )
+          .toList(growable: false);
+
       _messageCounter += MathConstants.intOne;
       final ConversationMessage message = ConversationMessage(
         id: '${TransmitConstants.messageIdPrefix}$_messageCounter',
@@ -786,6 +801,8 @@ class _HomeScreenState extends State<HomeScreen> {
             : expansion.expandedSentence,
         annotations: expansion.matches,
         wavBytes: rxResult.isolatedWavBytes,
+        replayPulses: rxReplayPulses,
+        replayDurationSec: windowDuration,
         source: source,
         analysisResult: rxResult,
       );
@@ -839,6 +856,8 @@ class _HomeScreenState extends State<HomeScreen> {
       expandedSentence: text,
       annotations: compression.appliedMatches,
       wavBytes: encoded.wavBytes,
+      replayPulses: encoded.pulses,
+      replayDurationSec: encoded.totalDurationSec,
     );
 
     setState(() {
@@ -856,10 +875,19 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     try {
-      await _playbackService.playBytes(
-        bytes: wavBytes,
-        track: PlaybackTrack.isolated,
-      );
+      if (message.replayPulses.isNotEmpty &&
+          message.replayDurationSec > 0.0) {
+        await _transmitter.transmitAudio(
+          wavBytes: wavBytes,
+          pulses: message.replayPulses,
+          totalDurationSec: message.replayDurationSec,
+        );
+      } else {
+        await _playbackService.playBytes(
+          bytes: wavBytes,
+          track: PlaybackTrack.isolated,
+        );
+      }
     } catch (error) {
       _showMessage('${UiStrings.errorAudioPlaybackPrefix}$error');
     }

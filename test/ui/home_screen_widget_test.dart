@@ -17,6 +17,8 @@ import 'package:morse_detect/services/morse/abbreviation_repository.dart';
 import 'package:morse_detect/services/morse/morse_encoder.dart';
 import 'package:morse_detect/ui/screens/home_screen.dart';
 import 'package:morse_detect/ui/theme/app_theme.dart';
+import 'package:morse_detect/ui/widgets/conversation_tab.dart';
+import 'package:morse_detect/ui/widgets/signal_lamp_widget.dart';
 
 import '../test_constants.dart';
 
@@ -174,6 +176,33 @@ void main() {
         await tester.tap(find.text(UiStrings.sendTransmitButton));
         await tester.pumpAndSettle();
         expect(find.text(UiStrings.sourceBadgeTx), findsOneWidget);
+
+        final Finder convTab = find.byType(ConversationTab);
+        final Finder convStopButton = find.descendant(
+          of: convTab,
+          matching: find.text(UiStrings.stopTransmitButton),
+        );
+        if (convStopButton.evaluate().isNotEmpty) {
+          await tester.tap(convStopButton.first);
+          await tester.pumpAndSettle();
+        }
+        final Finder replayButton = find.descendant(
+          of: convTab,
+          matching: find.text(UiStrings.replayAudioTooltip),
+        );
+        await tester.ensureVisible(replayButton);
+        await tester.tap(replayButton);
+        await tester.pump();
+        expect(
+          find.descendant(
+            of: convTab,
+            matching: find.byType(SignalLampWidget),
+          ),
+          findsOneWidget,
+        );
+        expect(convStopButton, findsWidgets);
+        await tester.tap(convStopButton.first);
+        await tester.pumpAndSettle();
 
         // Tab 4: Abbreviations
         await tester.tap(find.text(UiStrings.tabAbbreviations));

@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'abbreviation_transform_result.dart';
 import 'analysis_result.dart';
+import 'encoded_morse_sequence.dart';
 import 'morse_language.dart';
 
 /// Indicates whether a conversation entry was received or transmitted.
@@ -35,6 +36,8 @@ class ConversationMessage {
     required this.expandedSentence,
     required this.annotations,
     this.wavBytes,
+    this.replayPulses = const <TransmitPulse>[],
+    this.replayDurationSec = 0.0,
     this.source,
     this.analysisResult,
   });
@@ -65,6 +68,12 @@ class ConversationMessage {
 
   /// Associated WAV audio bytes for replay.
   final Uint8List? wavBytes;
+
+  /// Window-relative tone pulse intervals used to flash the lamp on replay.
+  final List<TransmitPulse> replayPulses;
+
+  /// Total duration of [wavBytes] in seconds for replay progress and lamp sync.
+  final double replayDurationSec;
 
   /// Input source for received messages (null for sent messages).
   final ReceiveSource? source;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import '../../constants/math_constants.dart';
 import '../../constants/transmit_constants.dart';
@@ -48,7 +49,8 @@ class MorseTransmitter {
 
   Timer? _lampTimer;
   Stopwatch? _stopwatch;
-  EncodedMorseSequence? _activeSequence;
+  List<TransmitPulse>? _activePulses;
+  double _activeTotalDurationSec = 0.0;
   TransmitVisualState _currentState = TransmitVisualState.idle;
 
   /// Broadcast stream of lamp/progress updates during transmission.
@@ -59,12 +61,26 @@ class MorseTransmitter {
 
   /// Starts playing [sequence] and driving the synchronized visual lamp.
   Future<void> transmit(EncodedMorseSequence sequence) async {
+    await transmitAudio(
+      wavBytes: sequence.wavBytes,
+      pulses: sequence.pulses,
+      totalDurationSec: sequence.totalDurationSec,
+    );
+  }
+
+  /// Plays raw [wavBytes] while driving the visual signal lamp from [pulses].
+  Future<void> transmitAudio({
+    required Uint8List wavBytes,
+    required List<TransmitPulse> pulses,
+    required double totalDurationSec,
+  }) async {
     await stop();
-    if (!sequence.hasPulses) {
+    if (pulses.isEmpty || totalDurationSec <= 0.0) {
       return;
     }
 
-    _activeSequence = sequence;
+    _activePulses = pulses;
+    _activeTotalDurationSec = totalDurationSec;
     _stopwatch = Stopwatch()..start();
     _emit(
       const TransmitVisualState(
@@ -82,7 +98,7 @@ class MorseTransmitter {
 
     try {
       await playbackService.playBytes(
-        bytes: sequence.wavBytes,
+        bytes: wavBytes,
         track: PlaybackTrack.isolated,
       );
     } catch (_) {
@@ -97,21 +113,22 @@ class MorseTransmitter {
     _lampTimer = null;
     _stopwatch?.stop();
     _stopwatch = null;
-    _activeSequence = null;
+    _activePulses = null;
+    _activeTotalDurationSec = 0.0;
     await playbackService.stop();
     _emit(TransmitVisualState.idle);
   }
 
   void _handleTick() {
-    final EncodedMorseSequence? seq = _activeSequence;
+    final List<TransmitPulse>? pulses = _activePulses;
     final Stopwatch? sw = _stopwatch;
-    if (seq == null || sw == null) {
+    if (pulses == null || sw == null) {
       return;
     }
 
     final double elapsedSec =
         sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
-    final double total = seq.totalDurationSec;
+    final double total = _activeTotalDurationSec;
     if (total <= 0.0 || elapsedSec >= total) {
       unawaited(stop());
       return;
@@ -119,8 +136,8 @@ class MorseTransmitter {
 
     bool lit = false;
     int activeIdx = MathConstants.intMinusOne;
-    for (int i = 0; i < seq.pulses.length; i++) {
-      final TransmitPulse pulse = seq.pulses[i];
+    for (int i = 0; i < pulses.length; i++) {
+      final TransmitPulse pulse = pulses[i];
       if (elapsedSec >= pulse.startSec && elapsedSec <= pulse.endSec) {
         lit = true;
         activeIdx = i;
