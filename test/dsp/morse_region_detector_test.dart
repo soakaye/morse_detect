@@ -409,5 +409,111 @@ void main() {
       expect(result.blockCount, 1);
       expect(sw.elapsedMilliseconds, lessThan(5000));
     });
+
+    test(
+        'isolates quiet Morse bracketed by vocal 2nd harmonic and louder vibrato chorus',
+        () {
+      const int sr = TestConstants.sampleRate;
+      const double totalSec = 7.0;
+      const int n = 16000 * 7;
+      final Float64List mixed = Float64List(n);
+
+      // 1) Pre-Morse vocal 2nd harmonic at 0.6..0.9s (492Hz + 978Hz).
+      for (int i = (0.6 * sr).round(); i < (0.9 * sr).round(); i++) {
+        final double t = i / sr;
+        mixed[i] += 0.35 * math.sin(MathConstants.twoPi * 492.0 * t) +
+            0.35 * math.sin(MathConstants.twoPi * 978.0 * t);
+      }
+
+      // 2) Real quiet 987.4Hz Morse "-.. -." starting at 1.7s (total ~0.87s).
+      const List<(double, double)> pulses = <(double, double)>[
+        (1.700, 0.210),
+        (1.932, 0.090),
+        (2.046, 0.089),
+        (2.277, 0.175),
+        (2.508, 0.059),
+      ];
+      for (final (double start, double dur) in pulses) {
+        final int i0 = (start * sr).round();
+        final int i1 = ((start + dur) * sr).round();
+        final int ramp = (0.004 * sr).round();
+        for (int i = i0; i < i1 && i < n; i++) {
+          double env = 1.0;
+          if (i - i0 < ramp) {
+            env = (i - i0) / ramp;
+          } else if (i1 - i < ramp) {
+            env = (i1 - i) / ramp;
+          }
+          mixed[i] +=
+              0.18 * env * math.sin(MathConstants.twoPi * 987.4 * (i / sr));
+        }
+      }
+
+      // 3) Louder vibrato chorus 1.2s later (3.8..6.2s, 976..996Hz, 2.2x louder).
+      for (int i = (3.8 * sr).round(); i < (6.2 * sr).round(); i++) {
+        final double t = i / sr;
+        final double vibratoHz = 986.0 + 10.0 * math.sin(MathConstants.twoPi * 5.0 * t);
+        mixed[i] += 0.40 * math.sin(MathConstants.twoPi * vibratoHz * t);
+      }
+
+      final AnalysisResult result = AnalysisPipeline.runSync(
+        buffer: AudioBuffer(
+          samples: mixed,
+          sampleRateHz: sr,
+          sourceLabel: 'vocal_bracketed_morse.wav',
+        ),
+        config: const AnalysisConfig(),
+      );
+
+      final bool foundReal = result.effectiveBlocks.any(
+        (block) =>
+            (block.carrierFrequencyHz - 987.4).abs() < 10.0 &&
+            block.decodeResult.internationalGrouped == 'DN',
+      );
+      expect(
+        foundReal,
+        isTrue,
+        reason:
+            'Blocks found: ${result.effectiveBlocks.map((b) => '${b.carrierFrequencyHz.toStringAsFixed(1)}Hz:${b.decodeResult.formattedPattern}(${b.decodeResult.internationalGrouped})').toList()}',
+      );
+      expect(totalSec, 7.0);
+    });
+
+    test('manual high-pass filter removes low-frequency interfering Morse', () {
+      final AudioBuffer lowBlock = SyntheticMorseGenerator.generate(
+        pattern: TestConstants.patternSos,
+        carrierHz: 420.0,
+        dotUnitSec: TestConstants.dotUnitStandardSec,
+        leadingSilenceSec: 0.4,
+        trailingSilenceSec: 0.4,
+      );
+      final AudioBuffer highBlock = SyntheticMorseGenerator.generate(
+        pattern: TestConstants.patternHiThere,
+        carrierHz: 1180.0,
+        dotUnitSec: TestConstants.dotUnitFastSec,
+        leadingSilenceSec: 0.4,
+        trailingSilenceSec: 0.4,
+      );
+      final AudioBuffer combined = _concatBuffers(
+        first: lowBlock,
+        second: highBlock,
+        gapSec: 1.5,
+      );
+
+      final AnalysisResult filtered = AnalysisPipeline.runSync(
+        buffer: combined,
+        config: const AnalysisConfig(highPassCutoffHz: 800.0),
+      );
+
+      expect(filtered.blockCount, 1);
+      expect(
+        (filtered.blockAt(0).carrierFrequencyHz - 1180.0).abs(),
+        lessThan(20.0),
+      );
+      expect(
+        filtered.blockAt(0).decodeResult.internationalGrouped,
+        TestConstants.expectedHiThere,
+      );
+    });
   });
 }

@@ -104,6 +104,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _clipStartController = TextEditingController();
   final TextEditingController _clipDurationController = TextEditingController();
   final TextEditingController _carrierController = TextEditingController();
+  final TextEditingController _highPassController = TextEditingController();
+  final TextEditingController _lowPassController = TextEditingController();
   final TextEditingController _windowStartController = TextEditingController();
   final TextEditingController _windowEndController = TextEditingController();
   final TextEditingController _minPulseController = TextEditingController(
@@ -242,6 +244,8 @@ class _HomeScreenState extends State<HomeScreen> {
     _clipStartController.dispose();
     _clipDurationController.dispose();
     _carrierController.dispose();
+    _highPassController.dispose();
+    _lowPassController.dispose();
     _windowStartController.dispose();
     _windowEndController.dispose();
     _minPulseController.dispose();
@@ -565,6 +569,8 @@ class _HomeScreenState extends State<HomeScreen> {
         AdvancedParamsPanel(
           config: _config,
           carrierController: _carrierController,
+          highPassController: _highPassController,
+          lowPassController: _lowPassController,
           windowStartController: _windowStartController,
           windowEndController: _windowEndController,
           minPulseController: _minPulseController,
@@ -1125,6 +1131,8 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _config = const AnalysisConfig();
       _carrierController.clear();
+      _highPassController.clear();
+      _lowPassController.clear();
       _windowStartController.clear();
       _windowEndController.clear();
       _minPulseController.text = SignalConstants.defaultMinPulseMs
@@ -1282,6 +1290,10 @@ class _HomeScreenState extends State<HomeScreen> {
   AnalysisConfig _buildEffectiveConfig() {
     final double? carrierOverride =
         _parseOptionalDouble(_carrierController.text);
+    final double? highPassCutoff =
+        _parseOptionalDouble(_highPassController.text);
+    final double? lowPassCutoff =
+        _parseOptionalDouble(_lowPassController.text);
     final double? windowStart =
         _parseOptionalDouble(_windowStartController.text);
     final double? windowEnd = _parseOptionalDouble(_windowEndController.text);
@@ -1298,6 +1310,10 @@ class _HomeScreenState extends State<HomeScreen> {
     return _config.copyWith(
       carrierFreqOverrideHz: carrierOverride,
       clearCarrierOverride: carrierOverride == null,
+      highPassCutoffHz: highPassCutoff,
+      clearHighPassCutoff: highPassCutoff == null,
+      lowPassCutoffHz: lowPassCutoff,
+      clearLowPassCutoff: lowPassCutoff == null,
       windowStartSec: windowStart,
       clearWindowStart: windowStart == null,
       windowEndSec: windowEnd,

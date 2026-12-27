@@ -94,5 +94,46 @@ void main() {
 
       expect(pulses.length, MathConstants.intOne);
     });
+
+    test('splits weighted keying character gap cleanly into D N (-.. -.)', () {
+      const List<RawPulse> weighted = <RawPulse>[
+        RawPulse(startSec: 172.578, endSec: 172.789, durationMs: 210.5, gapBeforeMs: 0.0),
+        RawPulse(startSec: 172.810, endSec: 172.901, durationMs: 90.7, gapBeforeMs: 21.9),
+        RawPulse(startSec: 172.925, endSec: 173.014, durationMs: 88.8, gapBeforeMs: 24.3),
+        RawPulse(startSec: 173.156, endSec: 173.331, durationMs: 175.1, gapBeforeMs: 141.7),
+        RawPulse(startSec: 173.387, endSec: 173.446, durationMs: 58.5, gapBeforeMs: 56.2),
+      ];
+
+      final PulseClassificationResult classified = PulseExtractor.classify(
+        rawPulses: weighted,
+        config: const AnalysisConfig(autoDetectTiming: true),
+      );
+
+      expect(classified.wordGroups, <List<String>>[
+        <String>['-..', '-.'],
+      ]);
+    });
+
+    test('splits weighted keying with a large word gap outlier accurately', () {
+      const List<RawPulse> multiWord = <RawPulse>[
+        RawPulse(startSec: 0.0, endSec: 0.210, durationMs: 210.0, gapBeforeMs: 0.0),
+        RawPulse(startSec: 0.232, endSec: 0.322, durationMs: 90.0, gapBeforeMs: 22.0),
+        RawPulse(startSec: 0.346, endSec: 0.435, durationMs: 89.0, gapBeforeMs: 24.0),
+        RawPulse(startSec: 0.577, endSec: 0.752, durationMs: 175.0, gapBeforeMs: 142.0),
+        RawPulse(startSec: 0.808, endSec: 0.866, durationMs: 58.0, gapBeforeMs: 56.0),
+        RawPulse(startSec: 1.566, endSec: 1.656, durationMs: 90.0, gapBeforeMs: 700.0),
+        RawPulse(startSec: 1.682, endSec: 1.770, durationMs: 88.0, gapBeforeMs: 26.0),
+      ];
+
+      final PulseClassificationResult classified = PulseExtractor.classify(
+        rawPulses: multiWord,
+        config: const AnalysisConfig(autoDetectTiming: true),
+      );
+
+      expect(classified.wordGroups, <List<String>>[
+        <String>['-..', '-.'],
+        <String>['..'],
+      ]);
+    });
   });
 }

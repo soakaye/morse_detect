@@ -88,5 +88,54 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test('uses in-memory decoder for non-WAV bytes and direct URLs on web',
+        () async {
+      final AudioBuffer expected = SyntheticMorseGenerator.generate(
+        pattern: TestConstants.patternSos,
+      );
+      final Uint8List fakeCompressed = Uint8List.fromList(<int>[1, 2, 3, 4]);
+
+      final List<String> decodedLabels = <String>[];
+      final MockClient mockHttp = MockClient((http.Request request) async {
+        return http.Response.bytes(
+          fakeCompressed,
+          AudioConstants.httpStatusOk,
+          headers: <String, String>{
+            AudioConstants.contentTypeHeader:
+                '${AudioConstants.audioMimePrefix}mpeg',
+          },
+        );
+      });
+
+      final AudioLoader loader = AudioLoader(
+        httpClient: mockHttp,
+        inMemoryDecoder: ({
+          required Uint8List bytes,
+          required String sourceLabel,
+          double? clipStartSec,
+          double? clipDurationSec,
+        }) async {
+          decodedLabels.add(sourceLabel);
+          return expected;
+        },
+      );
+      addTearDown(loader.dispose);
+
+      final AudioBuffer fromBytes = await loader.loadFromBytes(
+        bytes: fakeCompressed,
+        sourceLabel: 'sample.mp3',
+      );
+      final AudioBuffer fromUrl = await loader.loadFromUrl(
+        url: TestConstants.fakeUrlValid,
+      );
+
+      expect(fromBytes.samples.length, expected.samples.length);
+      expect(fromUrl.samples.length, expected.samples.length);
+      expect(decodedLabels, <String>[
+        'sample.mp3',
+        TestConstants.fakeUrlValid,
+      ]);
+    });
   });
 }

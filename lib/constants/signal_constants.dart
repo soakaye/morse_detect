@@ -9,7 +9,12 @@ abstract final class SignalConstants {
   /// Butterworth bandpass filter design constants.
   static const int butterworthOrder = 4;
   static const int biquadSectionCount = 2;
-  static const double narrowBandpassHalfWidthHz = 42.0;
+  static const double narrowBandpassHalfWidthHz = 30.0;
+  static const double defaultBandpassHalfWidthHz = 30.0;
+  static const double minBandpassHalfWidthHz = 12.0;
+  static const double maxBandpassHalfWidthHz = 100.0;
+  static const double minPreFilterCutoffHz = 50.0;
+  static const double butterworthHighLowGainDivisor = 4.0;
   static const double wideBandpassHalfWidthHz = 180.0;
   static const double isolatedBandpassHalfWidthHz = 75.0;
   static const double nyquistSafetyMarginHz = 50.0;
@@ -25,7 +30,7 @@ abstract final class SignalConstants {
   static const double isolatedGateFloor = 0.12;
   static const double isolatedGateSpan = 0.88;
   static const double isolatedAudioPeakGain = 0.7;
-  static const double carrierRefineHalfWidthHz = 65.0;
+  static const double carrierRefineHalfWidthHz = 25.0;
 
   /// Pulse detection defaults (matching extract_morse.py).
   static const double defaultThresholdRatio = 0.5;
@@ -75,6 +80,13 @@ abstract final class SignalConstants {
   static const double adaptiveWordGapDotMultiplier = 5.0;
   static const double adaptiveCharGapClusterRatio = 1.8;
   static const double adaptiveWordGapClusterRatio = 2.2;
+  static const double adaptiveWordOutlierDotMultiplier = 4.5;
+  static const double adaptiveCharGapIntraMultiplier = 1.6;
+  static const double adaptiveCharGapMinDotMultiplier = 0.65;
+  static const double manualCarrierMinSpanHz = 20.0;
+  static const int manualCarrierFlankExcludeBins = 2;
+  static const int manualCarrierFlankOuterBins = 10;
+  static const double manualCarrierHarmonicPenaltyWeight = 2.0;
   static const double parisWpmConstantMs = 1200.0;
 
   /// Minimum valid sample length for FFT and bandpass filtering.
@@ -150,6 +162,39 @@ abstract final class SignalConstants {
   static const int blockPeakExcludeHalfBins = 2;
   static const double blockScanPaddingSec = 0.25;
   static const int blockCarrierHistoryWindow = 8;
+
+  /// Sub-bin pitch tracking, harmonic rejection, and keying contrast constants.
+  static const double blockPitchJumpSplitHz = 6.0;
+  static const double blockMaxFreqMadHz = 3.0;
+  static const double blockMaxFreqP90Hz = 6.5;
+  static const double blockPitchMadScaleHz = 1.5;
+  static const double blockSubharmonicMinProminence = 2.5;
+  static const double blockSubharmonicMaxAmpRatio = 0.35;
+  static const double blockSubharmonicFreqToleranceRatio = 0.03;
+  static const int blockSubharmonicDivisorTwo = 2;
+  static const int blockSubharmonicDivisorThree = 3;
+  static const int blockSubharmonicFlankOffsetBins = 3;
+  static const double blockMaxOffToOnRatio = 0.45;
+  static const double blockMinContrastFloor = 0.1;
+  static const double blockPercentile90 = 0.90;
+  static const int blockMaxUnresolvedGroupLen = 7;
+  static const double blockMinValidCharRatio = 0.34;
+  static const double blockAmpJumpMinGapSec = 0.45;
+  static const double blockAmpJumpMaxRatio = 1.50;
+  static const double blockMaxPulseDurationRatio = 7.0;
+  static const double blockMaxDotCv = 0.34;
+  static const int blockMinPulsesForRegularityCheck = 4;
+
+  /// Per-pulse pitch and co-modulated subharmonic verification constants.
+  static const int pulseVerifyMinSamples = 256;
+  static const int pulseVerifyMaxFftSize = 4096;
+  static const double pulseVerifyPitchToleranceHz = 6.5;
+  static const double pulseVerifySearchHalfWidthHz = 35.0;
+  static const double pulseVerifySubharmonicAmpRatio = 0.85;
+  static const double pulseVerifySubharmonicMinProminence = 4.5;
+  static const double pulseVerifySubharmonicFreqToleranceRatio = 0.015;
+  static const double pulseVerifySubharmonicBoostRatio = 1.6;
+  static const double pulseVerifyBandGuardRatio = 0.65;
 
   /// Performance bounding and high-sample-rate scan decimation constants.
   static const int maxDetectedBlocks = 12;

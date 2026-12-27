@@ -41,6 +41,7 @@ dependencies:
   audioplayers: ^6.8.1
   youtube_explode_dart: ^3.1.0
   record: ^7.2.0
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:

@@ -89,6 +89,88 @@ abstract final class ButterworthFilter {
       highNorm: clampedHigh / nyquistHz,
     );
 
+    return _applyZeroPhaseFiltfilt(signal, sections);
+  }
+
+  /// Applies a zero-phase 4th-order Butterworth high-pass filter at [cutoffHz].
+  static Float64List highpassFiltfilt({
+    required Float64List signal,
+    required int sampleRateHz,
+    required double cutoffHz,
+  }) {
+    if (signal.length < SignalConstants.minAnalysisSamples || cutoffHz <= 0.0) {
+      return Float64List.fromList(signal);
+    }
+
+    final double nyquistHz = sampleRateHz / MathConstants.doubleTwo;
+    final double clampedCutoff = cutoffHz.clamp(
+      SignalConstants.minPreFilterCutoffHz,
+      nyquistHz - SignalConstants.nyquistSafetyMarginHz,
+    );
+    final List<_BiquadSection> sections = _designHighLowSections(
+      cutoffNorm: clampedCutoff / nyquistHz,
+      isHighPass: true,
+    );
+    return _applyZeroPhaseFiltfilt(signal, sections);
+  }
+
+  /// Applies a zero-phase 4th-order Butterworth low-pass filter at [cutoffHz].
+  static Float64List lowpassFiltfilt({
+    required Float64List signal,
+    required int sampleRateHz,
+    required double cutoffHz,
+  }) {
+    if (signal.length < SignalConstants.minAnalysisSamples || cutoffHz <= 0.0) {
+      return Float64List.fromList(signal);
+    }
+
+    final double nyquistHz = sampleRateHz / MathConstants.doubleTwo;
+    final double clampedCutoff = cutoffHz.clamp(
+      SignalConstants.minPreFilterCutoffHz,
+      nyquistHz - SignalConstants.nyquistSafetyMarginHz,
+    );
+    final List<_BiquadSection> sections = _designHighLowSections(
+      cutoffNorm: clampedCutoff / nyquistHz,
+      isHighPass: false,
+    );
+    return _applyZeroPhaseFiltfilt(signal, sections);
+  }
+
+  /// Applies optional manual high-pass and/or low-pass zero-phase pre-filters.
+  static Float64List applyPreFilter({
+    required Float64List signal,
+    required int sampleRateHz,
+    double? highPassCutoffHz,
+    double? lowPassCutoffHz,
+  }) {
+    final bool hasHp = highPassCutoffHz != null && highPassCutoffHz > 0.0;
+    final bool hasLp = lowPassCutoffHz != null && lowPassCutoffHz > 0.0;
+    if (!hasHp && !hasLp) {
+      return signal;
+    }
+
+    Float64List result = signal;
+    if (hasHp) {
+      result = highpassFiltfilt(
+        signal: result,
+        sampleRateHz: sampleRateHz,
+        cutoffHz: highPassCutoffHz,
+      );
+    }
+    if (hasLp && (!hasHp || lowPassCutoffHz > highPassCutoffHz)) {
+      result = lowpassFiltfilt(
+        signal: result,
+        sampleRateHz: sampleRateHz,
+        cutoffHz: lowPassCutoffHz,
+      );
+    }
+    return result;
+  }
+
+  static Float64List _applyZeroPhaseFiltfilt(
+    Float64List signal,
+    List<_BiquadSection> sections,
+  ) {
     final int maxPad = signal.length - MathConstants.intOne;
     final int desiredPad = SignalConstants.filtfiltPadMultiplier *
         sections.length *
@@ -106,6 +188,61 @@ abstract final class ButterworthFilter {
       result[i] = zeroPhase[padLen + i];
     }
     return result;
+  }
+
+  static List<_BiquadSection> _designHighLowSections({
+    required double cutoffNorm,
+    required bool isHighPass,
+  }) {
+    final double w =
+        MathConstants.doubleTwo * math.tan(MathConstants.halfPi * cutoffNorm);
+    final List<_BiquadSection> sections = <_BiquadSection>[];
+    const int order = SignalConstants.butterworthOrder;
+    const int halfOrder = SignalConstants.biquadSectionCount;
+    const _Complex two = _Complex(MathConstants.doubleTwo, 0.0);
+
+    for (int k = 0; k < halfOrder; k++) {
+      final double angle = math.pi *
+          (SignalConstants.butterworthAngleStepMultiplier * k +
+              SignalConstants.butterworthAngleOffset +
+              order) /
+          (SignalConstants.butterworthAngleStepMultiplier * order);
+      final _Complex protoPole = _Complex(math.cos(angle), math.sin(angle));
+      final _Complex analogPole =
+          isHighPass ? (_Complex(w, 0.0) / protoPole) : protoPole.scale(w);
+
+      final _Complex zPole = (two + analogPole) / (two - analogPole);
+      final double a1 = -MathConstants.doubleTwo * zPole.re;
+      final double a2 = zPole.absSquared;
+
+      if (isHighPass) {
+        final double gain = (MathConstants.doubleOne - a1 + a2) /
+            SignalConstants.butterworthHighLowGainDivisor;
+        sections.add(
+          _BiquadSection(
+            b0: gain,
+            b1: -MathConstants.doubleTwo * gain,
+            b2: gain,
+            a1: a1,
+            a2: a2,
+          ),
+        );
+      } else {
+        final double gain = (MathConstants.doubleOne + a1 + a2) /
+            SignalConstants.butterworthHighLowGainDivisor;
+        sections.add(
+          _BiquadSection(
+            b0: gain,
+            b1: MathConstants.doubleTwo * gain,
+            b2: gain,
+            a1: a1,
+            a2: a2,
+          ),
+        );
+      }
+    }
+
+    return sections;
   }
 
   /// Designs 4 cascaded digital biquad sections for a 4th-order Butterworth

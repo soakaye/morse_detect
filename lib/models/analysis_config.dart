@@ -10,6 +10,10 @@ class AnalysisConfig {
     this.windowStartSec,
     this.windowEndSec,
     this.carrierFreqOverrideHz,
+    this.highPassCutoffHz,
+    this.lowPassCutoffHz,
+    this.bandpassHalfWidthHz = SignalConstants.defaultBandpassHalfWidthHz,
+    this.enableHarmonicRejection = true,
     this.minCarrierHz = SignalConstants.defaultMinCarrierHz,
     this.maxCarrierHz = SignalConstants.defaultMaxCarrierHz,
     this.thresholdRatio = SignalConstants.defaultThresholdRatio,
@@ -38,6 +42,18 @@ class AnalysisConfig {
 
   /// Optional manual carrier frequency override in Hertz.
   final double? carrierFreqOverrideHz;
+
+  /// Optional manual high-pass pre-filter cutoff frequency in Hertz.
+  final double? highPassCutoffHz;
+
+  /// Optional manual low-pass pre-filter cutoff frequency in Hertz.
+  final double? lowPassCutoffHz;
+
+  /// Half-bandwidth (±Hz) of the narrow bandpass filter used for detection.
+  final double bandpassHalfWidthHz;
+
+  /// Whether to reject harmonic overtones and unstable pitch tracks.
+  final bool enableHarmonicRejection;
 
   /// Lower carrier frequency search bound in Hertz.
   final double minCarrierHz;
@@ -77,6 +93,12 @@ class AnalysisConfig {
     bool clearWindowEnd = false,
     double? carrierFreqOverrideHz,
     bool clearCarrierOverride = false,
+    double? highPassCutoffHz,
+    bool clearHighPassCutoff = false,
+    double? lowPassCutoffHz,
+    bool clearLowPassCutoff = false,
+    double? bandpassHalfWidthHz,
+    bool? enableHarmonicRejection,
     double? minCarrierHz,
     double? maxCarrierHz,
     double? thresholdRatio,
@@ -97,6 +119,14 @@ class AnalysisConfig {
       carrierFreqOverrideHz: clearCarrierOverride
           ? null
           : (carrierFreqOverrideHz ?? this.carrierFreqOverrideHz),
+      highPassCutoffHz: clearHighPassCutoff
+          ? null
+          : (highPassCutoffHz ?? this.highPassCutoffHz),
+      lowPassCutoffHz:
+          clearLowPassCutoff ? null : (lowPassCutoffHz ?? this.lowPassCutoffHz),
+      bandpassHalfWidthHz: bandpassHalfWidthHz ?? this.bandpassHalfWidthHz,
+      enableHarmonicRejection:
+          enableHarmonicRejection ?? this.enableHarmonicRejection,
       minCarrierHz: minCarrierHz ?? this.minCarrierHz,
       maxCarrierHz: maxCarrierHz ?? this.maxCarrierHz,
       thresholdRatio: thresholdRatio ?? this.thresholdRatio,

@@ -172,6 +172,14 @@ void main() {
           findsWidgets,
         );
 
+        // Expand Signal & Timing Parameters to verify manual DSP controls render.
+        await tester.tap(find.text(UiStrings.advancedParametersHeader));
+        await tester.pumpAndSettle();
+        expect(find.text(UiStrings.highPassCutoffLabel), findsOneWidget);
+        expect(find.text(UiStrings.lowPassCutoffLabel), findsOneWidget);
+        expect(find.text(UiStrings.bandpassWidthLabel), findsOneWidget);
+        expect(find.text(UiStrings.harmonicRejectionLabel), findsOneWidget);
+
         // Tab 2: Transmit
         await tester.tap(find.text(UiStrings.tabTransmit));
         await tester.pumpAndSettle();

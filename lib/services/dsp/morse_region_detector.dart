@@ -67,8 +67,9 @@ class RegionDetectionOutput {
 /// even when buried under louder overlapping speech, music, chords, broadband
 /// noise, transient spikes, or steady interference tones.
 abstract final class MorseRegionDetector {
-  /// Scans [samples] using per-bin local spectral prominence and temporal
-  /// keying validation followed by 2D time-frequency non-maximum suppression.
+  /// Scans [samples] using per-bin local spectral prominence, sub-bin pitch
+  /// tracking, subharmonic rejection, and temporal keying validation followed
+  /// by 2D time-frequency non-maximum suppression.
   static RegionDetectionOutput detectRegions({
     required Float64List samples,
     required int sampleRateHz,
@@ -137,14 +138,29 @@ abstract final class MorseRegionDetector {
     final int frameCount =
         ((scanSamples.length - fftSize) ~/ hopSize) + MathConstants.intOne;
 
-    final double searchLowHz = config.carrierFreqOverrideHz != null
+    double searchLowHz = config.carrierFreqOverrideHz != null
         ? config.carrierFreqOverrideHz! -
             SignalConstants.narrowBandpassHalfWidthHz
         : config.minCarrierHz;
-    final double searchHighHz = config.carrierFreqOverrideHz != null
+    double searchHighHz = config.carrierFreqOverrideHz != null
         ? config.carrierFreqOverrideHz! +
             SignalConstants.narrowBandpassHalfWidthHz
         : config.maxCarrierHz;
+
+    if (config.carrierFreqOverrideHz == null) {
+      final double? hp = config.highPassCutoffHz;
+      if (hp != null && hp > 0.0) {
+        searchLowHz = math.max(searchLowHz, hp);
+      }
+      final double? lp = config.lowPassCutoffHz;
+      if (lp != null && lp > 0.0) {
+        searchHighHz = math.min(searchHighHz, lp);
+      }
+      if (searchHighHz <= searchLowHz + SignalConstants.manualCarrierMinSpanHz) {
+        searchLowHz = config.minCarrierHz;
+        searchHighHz = config.maxCarrierHz;
+      }
+    }
 
     final int maxBinLimit = fftSize ~/ MathConstants.intTwo;
     final int minBin = math.max(
@@ -152,7 +168,7 @@ abstract final class MorseRegionDetector {
       (searchLowHz / freqStep).ceil(),
     );
     final int maxBin = math.min(
-      maxBinLimit,
+      maxBinLimit - MathConstants.intOne,
       (searchHighHz / freqStep).floor(),
     );
     if (minBin >= maxBin) {
@@ -166,8 +182,11 @@ abstract final class MorseRegionDetector {
     final Float64List hann = FftEngine.hannWindow(fftSize);
     final Float64List realBuf = Float64List(fftSize);
     final Float64List imagBuf = Float64List(fftSize);
+    final Float64List fullMags = Float64List(maxBinLimit + MathConstants.intOne);
     final Float64List magMatrix = Float64List(frameCount * bandBinCount);
     final Float64List promMatrix = Float64List(frameCount * bandBinCount);
+    final Float64List freqMatrix = Float64List(frameCount * bandBinCount);
+    final Uint8List subMaskedMatrix = Uint8List(frameCount * bandBinCount);
     final Float64List frameMedians = Float64List(frameCount);
     final Float64List binPeakMags = Float64List(bandBinCount);
     final List<double> rowSortScratch = List<double>.filled(bandBinCount, 0.0);
@@ -175,6 +194,7 @@ abstract final class MorseRegionDetector {
       MathConstants.intTwo * SignalConstants.blockFlankOuterHalfBins,
     );
 
+    final bool rejectHarmonics = config.enableHarmonicRejection;
     double globalMaxMag = 0.0;
 
     for (int f = 0; f < frameCount; f++) {
@@ -185,12 +205,15 @@ abstract final class MorseRegionDetector {
       }
       FftEngine.transformInPlace(realBuf, imagBuf);
 
-      final int rowStart = f * bandBinCount;
-      for (int b = 0; b < bandBinCount; b++) {
-        final int bin = minBin + b;
+      for (int bin = 0; bin <= maxBinLimit; bin++) {
         final double re = realBuf[bin];
         final double im = imagBuf[bin];
-        final double mag = math.sqrt(re * re + im * im);
+        fullMags[bin] = math.sqrt(re * re + im * im);
+      }
+
+      final int rowStart = f * bandBinCount;
+      for (int b = 0; b < bandBinCount; b++) {
+        final double mag = fullMags[minBin + b];
         magMatrix[rowStart + b] = mag;
         rowSortScratch[b] = mag;
         if (mag > binPeakMags[b]) {
@@ -204,6 +227,8 @@ abstract final class MorseRegionDetector {
       frameMedians[f] = rowSortScratch[bandBinCount ~/ MathConstants.intTwo];
 
       for (int b = 0; b < bandBinCount; b++) {
+        final int bin = minBin + b;
+        final double mag = magMatrix[rowStart + b];
         final int leftOuter =
             math.max(0, b - SignalConstants.blockFlankOuterHalfBins);
         final int leftInner =
@@ -228,8 +253,28 @@ abstract final class MorseRegionDetector {
         final double flankMedian = flankCount > 0
             ? _medianInPlace(flankScratch, flankCount)
             : frameMedians[f];
-        promMatrix[rowStart + b] =
-            magMatrix[rowStart + b] / (flankMedian + MathConstants.normEpsilon);
+        final double prom = mag / (flankMedian + MathConstants.normEpsilon);
+        promMatrix[rowStart + b] = prom;
+
+        final double instFreqHz = _parabolicBinFreq(
+          fullMags: fullMags,
+          bin: bin,
+          freqStep: freqStep,
+        );
+        freqMatrix[rowStart + b] = instFreqHz;
+
+        if (rejectHarmonics &&
+            prom >= SignalConstants.blockMinLocalProminence &&
+            _hasStrongSubharmonic(
+              fullMags: fullMags,
+              maxBinLimit: maxBinLimit,
+              bin: bin,
+              mag: mag,
+              instFreqHz: instFreqHz,
+              freqStep: freqStep,
+            )) {
+          subMaskedMatrix[rowStart + b] = MathConstants.intOne;
+        }
       }
     }
 
@@ -311,23 +356,38 @@ abstract final class MorseRegionDetector {
       final List<_FrameRun> runs = _extractBinRuns(
         magMatrix: magMatrix,
         promMatrix: promMatrix,
+        freqMatrix: freqMatrix,
+        subMaskedMatrix: subMaskedMatrix,
         bandBinCount: bandBinCount,
         frameCount: frameCount,
         binOffset: b,
         binThreshold: binThreshold,
         bridgeMaxGapFrames: bridgeMaxGapFrames,
+        rejectHarmonics: rejectHarmonics,
       );
       if (runs.isEmpty) {
         continue;
       }
 
-      final double binFreqHz = (minBin + b) * freqStep;
       int groupStartIdx = 0;
       for (int r = MathConstants.intOne; r <= runs.length; r++) {
-        final bool isBoundary = r == runs.length ||
-            ((runs[r].startFrame - runs[r - MathConstants.intOne].endFrame) *
-                    hopSec) >=
-                config.blockMinGapSec;
+        bool isBoundary = r == runs.length;
+        if (!isBoundary) {
+          final _FrameRun prevRun = runs[r - MathConstants.intOne];
+          final _FrameRun currRun = runs[r];
+          final double gapSec = (currRun.startFrame - prevRun.endFrame) * hopSec;
+          final double pitchDiffHz =
+              (currRun.medianFreqHz - prevRun.medianFreqHz).abs();
+          final double minMag = math.min(prevRun.medianMag, currRun.medianMag);
+          final double maxMag = math.max(prevRun.medianMag, currRun.medianMag);
+          final double ampRatio = maxMag / (minMag + MathConstants.normEpsilon);
+          final bool ampJumpSplit = gapSec >= SignalConstants.blockAmpJumpMinGapSec &&
+              ampRatio >= SignalConstants.blockAmpJumpMaxRatio;
+          isBoundary = gapSec >= config.blockMinGapSec ||
+              (rejectHarmonics &&
+                  (pitchDiffHz >= SignalConstants.blockPitchJumpSplitHz ||
+                      ampJumpSplit));
+        }
         if (!isBoundary) {
           continue;
         }
@@ -336,7 +396,11 @@ abstract final class MorseRegionDetector {
           runs: runs,
           startRunIdx: groupStartIdx,
           endRunIdx: r - MathConstants.intOne,
-          freqHz: binFreqHz,
+          magMatrix: magMatrix,
+          promMatrix: promMatrix,
+          subMaskedMatrix: subMaskedMatrix,
+          bandBinCount: bandBinCount,
+          binOffset: b,
           hopSec: hopSec,
           config: config,
         );
@@ -419,61 +483,165 @@ abstract final class MorseRegionDetector {
     );
   }
 
+  static double _parabolicBinFreq({
+    required Float64List fullMags,
+    required int bin,
+    required double freqStep,
+  }) {
+    final double left = fullMags[bin - MathConstants.intOne];
+    final double center = fullMags[bin];
+    final double right = fullMags[bin + MathConstants.intOne];
+    final double denom = left - MathConstants.doubleTwo * center + right;
+    final double delta = denom.abs() > MathConstants.normEpsilon
+        ? (MathConstants.doubleHalf * (left - right) / denom)
+            .clamp(-MathConstants.doubleHalf, MathConstants.doubleHalf)
+        : 0.0;
+    return (bin + delta) * freqStep;
+  }
+
+  static bool _hasStrongSubharmonic({
+    required Float64List fullMags,
+    required int maxBinLimit,
+    required int bin,
+    required double mag,
+    required double instFreqHz,
+    required double freqStep,
+  }) {
+    for (final int divisor in const <int>[
+      SignalConstants.blockSubharmonicDivisorTwo,
+      SignalConstants.blockSubharmonicDivisorThree,
+    ]) {
+      final int approxBin = (bin / divisor).round();
+      if (approxBin < MathConstants.intTwo || approxBin >= maxBinLimit) {
+        continue;
+      }
+      int subPeakBin = approxBin;
+      double subPeak = fullMags[approxBin];
+      final double leftVal = fullMags[approxBin - MathConstants.intOne];
+      if (leftVal > subPeak) {
+        subPeak = leftVal;
+        subPeakBin = approxBin - MathConstants.intOne;
+      }
+      final double rightVal = fullMags[approxBin + MathConstants.intOne];
+      if (rightVal > subPeak) {
+        subPeak = rightVal;
+        subPeakBin = approxBin + MathConstants.intOne;
+      }
+      if (subPeakBin < MathConstants.intOne || subPeakBin >= maxBinLimit) {
+        continue;
+      }
+
+      final double subFreqHz = _parabolicBinFreq(
+        fullMags: fullMags,
+        bin: subPeakBin,
+        freqStep: freqStep,
+      );
+      final double expectedSubHz = instFreqHz / divisor;
+      if ((subFreqHz - expectedSubHz).abs() >
+          SignalConstants.blockSubharmonicFreqToleranceRatio * expectedSubHz) {
+        continue;
+      }
+
+      final int leftFlankIdx =
+          subPeakBin - SignalConstants.blockSubharmonicFlankOffsetBins;
+      final int rightFlankIdx =
+          subPeakBin + SignalConstants.blockSubharmonicFlankOffsetBins;
+      final double leftFlank = leftFlankIdx >= 0 ? fullMags[leftFlankIdx] : 0.0;
+      final double rightFlank =
+          rightFlankIdx <= maxBinLimit ? fullMags[rightFlankIdx] : 0.0;
+      final double flankAvg =
+          (leftFlank + rightFlank) * MathConstants.doubleHalf +
+              MathConstants.normEpsilon;
+
+      if (subPeak / flankAvg >= SignalConstants.blockSubharmonicMinProminence &&
+          subPeak / (mag + MathConstants.normEpsilon) >=
+              SignalConstants.blockSubharmonicMaxAmpRatio) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static List<_FrameRun> _extractBinRuns({
     required Float64List magMatrix,
     required Float64List promMatrix,
+    required Float64List freqMatrix,
+    required Uint8List subMaskedMatrix,
     required int bandBinCount,
     required int frameCount,
     required int binOffset,
     required double binThreshold,
     required int bridgeMaxGapFrames,
+    required bool rejectHarmonics,
   }) {
     final List<_FrameRun> rawRuns = <_FrameRun>[];
     int runStart = MathConstants.intMinusOne;
     double excessPromSum = 0.0;
     double peakProm = 0.0;
     int onCount = 0;
+    final List<double> runFreqs = <double>[];
+    final List<double> runMags = <double>[];
+
+    void closeRun(int endFrame) {
+      final List<double> freqsCopy = List<double>.from(runFreqs)..sort();
+      final double medFreq = freqsCopy[freqsCopy.length ~/ MathConstants.intTwo];
+      final List<double> magsCopy = List<double>.from(runMags)..sort();
+      final double medMag = magsCopy[magsCopy.length ~/ MathConstants.intTwo];
+      rawRuns.add(
+        _FrameRun(
+          startFrame: runStart,
+          endFrame: endFrame,
+          onFrames: onCount,
+          excessPromSum: excessPromSum,
+          peakProm: peakProm,
+          activeFreqs: freqsCopy,
+          medianFreqHz: medFreq,
+          medianMag: medMag,
+        ),
+      );
+      runStart = MathConstants.intMinusOne;
+      runFreqs.clear();
+      runMags.clear();
+    }
 
     for (int f = 0; f < frameCount; f++) {
       final int idx = f * bandBinCount + binOffset;
+      final double mag = magMatrix[idx];
+      final double leftMag =
+          binOffset > 0 ? magMatrix[idx - MathConstants.intOne] : 0.0;
+      final double rightMag = binOffset + MathConstants.intOne < bandBinCount
+          ? magMatrix[idx + MathConstants.intOne]
+          : 0.0;
+      final bool isLocalPeak = mag >= leftMag && mag >= rightMag;
       final double prom = promMatrix[idx];
-      final bool isActive = prom >= SignalConstants.blockMinLocalProminence &&
-          magMatrix[idx] >= binThreshold;
+      final bool harmonicOk =
+          !rejectHarmonics || subMaskedMatrix[idx] == 0;
+      final bool isActive = isLocalPeak &&
+          harmonicOk &&
+          prom >= SignalConstants.blockMinLocalProminence &&
+          mag >= binThreshold;
       if (isActive) {
         if (runStart < 0) {
           runStart = f;
           excessPromSum = 0.0;
           peakProm = 0.0;
           onCount = 0;
+          runFreqs.clear();
+          runMags.clear();
         }
         excessPromSum += prom - SignalConstants.blockMinLocalProminence;
         if (prom > peakProm) {
           peakProm = prom;
         }
         onCount += MathConstants.intOne;
+        runFreqs.add(freqMatrix[idx]);
+        runMags.add(mag);
       } else if (runStart >= 0) {
-        rawRuns.add(
-          _FrameRun(
-            startFrame: runStart,
-            endFrame: f - MathConstants.intOne,
-            onFrames: onCount,
-            excessPromSum: excessPromSum,
-            peakProm: peakProm,
-          ),
-        );
-        runStart = MathConstants.intMinusOne;
+        closeRun(f - MathConstants.intOne);
       }
     }
     if (runStart >= 0) {
-      rawRuns.add(
-        _FrameRun(
-          startFrame: runStart,
-          endFrame: frameCount - MathConstants.intOne,
-          onFrames: onCount,
-          excessPromSum: excessPromSum,
-          peakProm: peakProm,
-        ),
-      );
+      closeRun(frameCount - MathConstants.intOne);
     }
 
     if (bridgeMaxGapFrames <= 0 || rawRuns.length <= MathConstants.intOne) {
@@ -484,14 +652,25 @@ abstract final class MorseRegionDetector {
     for (int i = MathConstants.intOne; i < rawRuns.length; i++) {
       final _FrameRun prev = merged.last;
       final _FrameRun curr = rawRuns[i];
-      final int gapFrames = curr.startFrame - prev.endFrame - MathConstants.intOne;
-      if (gapFrames <= bridgeMaxGapFrames) {
+      final int gapFrames =
+          curr.startFrame - prev.endFrame - MathConstants.intOne;
+      final bool pitchClose = !rejectHarmonics ||
+          (curr.medianFreqHz - prev.medianFreqHz).abs() <
+              SignalConstants.blockPitchJumpSplitHz;
+      if (gapFrames <= bridgeMaxGapFrames && pitchClose) {
+        final List<double> combinedFreqs = <double>[
+          ...prev.activeFreqs,
+          ...curr.activeFreqs,
+        ]..sort();
         merged[merged.length - MathConstants.intOne] = _FrameRun(
           startFrame: prev.startFrame,
           endFrame: curr.endFrame,
           onFrames: prev.onFrames + curr.onFrames,
           excessPromSum: prev.excessPromSum + curr.excessPromSum,
           peakProm: math.max(prev.peakProm, curr.peakProm),
+          activeFreqs: combinedFreqs,
+          medianFreqHz: combinedFreqs[combinedFreqs.length ~/ MathConstants.intTwo],
+          medianMag: (prev.medianMag + curr.medianMag) * MathConstants.doubleHalf,
         );
       } else {
         merged.add(curr);
@@ -504,7 +683,11 @@ abstract final class MorseRegionDetector {
     required List<_FrameRun> runs,
     required int startRunIdx,
     required int endRunIdx,
-    required double freqHz,
+    required Float64List magMatrix,
+    required Float64List promMatrix,
+    required Uint8List subMaskedMatrix,
+    required int bandBinCount,
+    required int binOffset,
     required double hopSec,
     required AnalysisConfig config,
   }) {
@@ -516,6 +699,8 @@ abstract final class MorseRegionDetector {
     double excessPromSum = 0.0;
     double peakProm = 0.0;
     double longestRunSec = 0.0;
+    final List<double> allFreqs = <double>[];
+    final List<double> onMags = <double>[];
 
     for (int i = startRunIdx; i <= endRunIdx; i++) {
       final _FrameRun run = runs[i];
@@ -535,10 +720,15 @@ abstract final class MorseRegionDetector {
       if (run.peakProm > peakProm) {
         peakProm = run.peakProm;
       }
+      allFreqs.addAll(run.activeFreqs);
+      for (int f = run.startFrame; f <= run.endFrame; f++) {
+        onMags.add(magMatrix[f * bandBinCount + binOffset]);
+      }
     }
 
     if (totalOnFrames < SignalConstants.blockMinActiveFrames ||
-        validPulses < config.blockMinPulses) {
+        validPulses < config.blockMinPulses ||
+        allFreqs.isEmpty) {
       return null;
     }
 
@@ -554,6 +744,52 @@ abstract final class MorseRegionDetector {
       return null;
     }
 
+    allFreqs.sort();
+    final double medFreqHz = allFreqs[allFreqs.length ~/ MathConstants.intTwo];
+    final List<double> absDevs = allFreqs
+        .map((double f) => (f - medFreqHz).abs())
+        .toList()
+      ..sort();
+    final double freqMadHz = absDevs[absDevs.length ~/ MathConstants.intTwo];
+    final int p90Idx = (absDevs.length * SignalConstants.blockPercentile90)
+        .floor()
+        .clamp(0, absDevs.length - MathConstants.intOne);
+    final double freqP90Hz = absDevs[p90Idx];
+
+    onMags.sort();
+    final double medOnMag = onMags[onMags.length ~/ MathConstants.intTwo];
+    final List<double> offMags = <double>[];
+    for (int f = spanStart; f <= spanEnd; f++) {
+      final int idx = f * bandBinCount + binOffset;
+      final bool isOffFrame =
+          promMatrix[idx] < SignalConstants.blockMinLocalProminence ||
+              (config.enableHarmonicRejection && subMaskedMatrix[idx] != 0);
+      if (isOffFrame) {
+        offMags.add(magMatrix[idx]);
+      }
+    }
+    double offRatio = 0.0;
+    if (offMags.isNotEmpty) {
+      offMags.sort();
+      offRatio = offMags[offMags.length ~/ MathConstants.intTwo] /
+          (medOnMag + MathConstants.normEpsilon);
+    }
+
+    if (config.enableHarmonicRejection &&
+        (freqMadHz > SignalConstants.blockMaxFreqMadHz ||
+            freqP90Hz > SignalConstants.blockMaxFreqP90Hz ||
+            offRatio > SignalConstants.blockMaxOffToOnRatio)) {
+      return null;
+    }
+
+    final double normalizedMad = freqMadHz / SignalConstants.blockPitchMadScaleHz;
+    final double pitchFactor = MathConstants.doubleOne /
+        (MathConstants.doubleOne + normalizedMad * normalizedMad);
+    final double contrastFactor = (MathConstants.doubleOne - offRatio).clamp(
+      SignalConstants.blockMinContrastFloor,
+      MathConstants.doubleOne,
+    );
+
     final double meanExcessProm =
         excessPromSum / math.max(MathConstants.intOne, totalOnFrames);
     final int cappedPulses =
@@ -561,7 +797,9 @@ abstract final class MorseRegionDetector {
     final double score = meanExcessProm *
         math.sqrt(totalOnFrames.toDouble()) *
         (MathConstants.doubleOne +
-            SignalConstants.blockScorePulseWeight * cappedPulses);
+            SignalConstants.blockScorePulseWeight * cappedPulses) *
+        pitchFactor *
+        contrastFactor;
 
     if (peakProm < SignalConstants.blockMinPeakProminence ||
         score < SignalConstants.blockMinTrackScore) {
@@ -569,7 +807,7 @@ abstract final class MorseRegionDetector {
     }
 
     return _CandidateTrack(
-      freqHz: freqHz,
+      freqHz: medFreqHz,
       startFrame: spanStart,
       endFrame: spanEnd,
       peakProminence: peakProm,
@@ -612,6 +850,9 @@ class _FrameRun {
     required this.onFrames,
     required this.excessPromSum,
     required this.peakProm,
+    required this.activeFreqs,
+    required this.medianFreqHz,
+    required this.medianMag,
   });
 
   final int startFrame;
@@ -619,6 +860,9 @@ class _FrameRun {
   final int onFrames;
   final double excessPromSum;
   final double peakProm;
+  final List<double> activeFreqs;
+  final double medianFreqHz;
+  final double medianMag;
 }
 
 class _CandidateTrack {

@@ -39,6 +39,12 @@ abstract final class UiStrings {
   static const String windowStartLabel = 'Window Start (s)';
   static const String windowEndLabel = 'Window End (s)';
   static const String carrierFreqOverrideLabel = 'Carrier Override (Hz)';
+  static const String highPassCutoffLabel = 'High-Pass (Hz)';
+  static const String lowPassCutoffLabel = 'Low-Pass (Hz)';
+  static const String bandpassWidthLabel = 'Bandpass Width (±Hz)';
+  static const String harmonicRejectionLabel =
+      'Reject Vocal / Music Harmonics';
+  static const String offHint = 'Off';
   static const String autoDetectHint = 'Auto';
   static const String thresholdRatioLabel = 'Envelope Threshold Ratio';
   static const String minPulseMsLabel = 'Min Pulse (ms)';
@@ -147,12 +153,14 @@ abstract final class UiStrings {
       'No compatible audio stream was found for the provided media URL.';
   static const String errorAudioPlaybackPrefix = 'Audio playback error: ';
   static const String errorAnalysisFailedPrefix = 'Analysis failed: ';
+  static const String errorWebAudioDecodeFailedPrefix =
+      'Unable to decode audio in the browser: ';
   static const String errorWebRequiresWav =
-      'Web preview mode supports WAV audio files directly. Use a native Android, iOS, macOS, or Windows build for compressed audio codecs.';
+      'In-memory compressed audio decoding is unavailable in this runtime. Provide a WAV file or use a native or web build.';
   static const String errorWebYoutubeUnsupported =
-      'Media platform URL streaming is available in native desktop/mobile builds. In web preview mode, use a direct WAV URL, upload a WAV file, or click Load Demo Sample.';
+      'Media platform URL streaming is available in native desktop/mobile builds. In web builds, use a direct CORS-enabled audio URL, upload an audio file, or click Load Demo Sample.';
   static const String errorFilePathUnavailableOnWeb =
-      'Direct file paths are unavailable in browser preview mode. Select a file via the picker instead.';
+      'Direct file paths are unavailable in browser builds. Select a file via the picker instead.';
 
   /// JSON report export keys.
   static const String jsonKeySourceLabel = 'source';

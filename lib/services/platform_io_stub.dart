@@ -1,10 +1,24 @@
 import 'dart:typed_data';
 
 import '../constants/ui_strings.dart';
+import '../models/audio_buffer.dart';
 
-/// Web-safe fallback implementation of platform IO operations.
+/// Fallback implementation of platform IO operations for unsupported runtimes.
 Future<T> runInBackgroundImpl<T>(T Function() computation) async {
   return computation();
+}
+
+/// False on fallback runtimes without the Web Audio API.
+bool get supportsInMemoryAudioDecodeImpl => false;
+
+/// Unsupported on fallback runtimes without the Web Audio API.
+Future<AudioBuffer> decodeAudioBytesInMemoryImpl({
+  required Uint8List bytes,
+  required String sourceLabel,
+  double? clipStartSec,
+  double? clipDurationSec,
+}) async {
+  throw const FormatException(UiStrings.errorWebRequiresWav);
 }
 
 /// Throws on web because arbitrary local paths cannot be read directly.

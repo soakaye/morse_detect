@@ -405,14 +405,30 @@ abstract final class PulseExtractor {
       ..sort();
 
     if (positiveGaps.length >= MathConstants.intTwo) {
-      final _TwoClusterResult gapClusters = _kMeans1DTwoClusters(positiveGaps);
+      final double outlierCutoffMs =
+          estimatedDotMs * SignalConstants.adaptiveWordOutlierDotMultiplier;
+      final List<double> charCandidateGaps = positiveGaps
+          .where((double gap) => gap <= outlierCutoffMs)
+          .toList();
+      final List<double> gapsForCharCluster =
+          charCandidateGaps.length >= MathConstants.intTwo
+              ? charCandidateGaps
+              : positiveGaps;
+
+      final _TwoClusterResult gapClusters =
+          _kMeans1DTwoClusters(gapsForCharCluster);
       final double gapRatio = gapClusters.highCenter /
           (gapClusters.lowCenter + MathConstants.normEpsilon);
       if (gapRatio >= SignalConstants.adaptiveCharGapClusterRatio) {
         final double candidateCharGap =
             (gapClusters.lowCenter + gapClusters.highCenter) *
                 MathConstants.doubleHalf;
-        if (candidateCharGap > estimatedDotMs) {
+        if (candidateCharGap >=
+                gapClusters.lowCenter *
+                    SignalConstants.adaptiveCharGapIntraMultiplier &&
+            candidateCharGap >=
+                estimatedDotMs *
+                    SignalConstants.adaptiveCharGapMinDotMultiplier) {
           charGapMs = math.min(
             candidateCharGap,
             estimatedDotMs * MathConstants.doubleThree,

@@ -8,10 +8,24 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../constants/audio_constants.dart';
 import '../constants/math_constants.dart';
 import '../constants/ui_strings.dart';
+import '../models/audio_buffer.dart';
 
 /// Native implementation of platform IO backed by `dart:io` and `dart:isolate`.
 Future<T> runInBackgroundImpl<T>(T Function() computation) {
   return Isolate.run<T>(computation);
+}
+
+/// False on native platforms; compressed decoding uses OS native codecs or FFmpeg.
+bool get supportsInMemoryAudioDecodeImpl => false;
+
+/// Unsupported on native platforms where temp-file OS codecs handle decoding.
+Future<AudioBuffer> decodeAudioBytesInMemoryImpl({
+  required Uint8List bytes,
+  required String sourceLabel,
+  double? clipStartSec,
+  double? clipDurationSec,
+}) async {
+  throw const FormatException(UiStrings.errorUnsupportedFormat);
 }
 
 /// Reads bytes from a local filesystem path.

@@ -2,14 +2,14 @@
 
 A standalone, cross-platform native application built with **Flutter (Dart)** for detecting, expanding, encoding, transmitting, and conversing in **International Morse** and **Japanese Wabun Morse**.
 
-Supported target platforms: **Android**, **iOS**, **macOS**, **Windows**, **Linux**, and **Web** (preview).
+Supported target platforms: **Android**, **iOS**, **macOS**, **Windows**, **Linux**, and **Web**.
 
 ---
 
 ## Features (4-Tab Workbench)
 
 ### 1. Analyze
-- **Audio Input**: Local files (pure-Dart WAV decoder for 8/16/24/32-bit PCM & 32-bit IEEE float, plus OS native codecs for MP3/M4A/AAC/OGG/FLAC/WebM), direct HTTP/HTTPS audio URLs, YouTube media URLs (native builds), and built-in demo synthesis.
+- **Audio Input**: Local files (pure-Dart WAV decoder for 8/16/24/32-bit PCM & 32-bit IEEE float, OS native codecs on mobile/desktop, and browser Web Audio API on web for MP3/M4A/AAC/OGG/FLAC/WebM/Opus), direct HTTP/HTTPS audio URLs (CORS-enabled on web), YouTube media URLs (native builds), and built-in demo synthesis.
 - **DSP Engine (Background Isolate)**: FFT carrier detection, auto-region crop with configurable surrounding context margin, zero-phase 4th-order Butterworth bandpass filtering (`filtfilt`), FFT Hilbert envelope, STFT Magma spectrogram, and adaptive WPM / manual threshold pulse extraction.
 - **Expanded Sentences & Annotations**: Automatically expands CW Q-codes and English/Japanese abbreviations into readable sentences alongside inline expansion chips (for example, `TNX -> thank you`).
 - **Synchronized Visualizations**: Raw surrounding waveform, spectrogram, and bandpass envelope with hover crosshair, live playhead, playback of original surrounding and isolated Morse clips, WAV export, and JSON report export.
@@ -26,7 +26,7 @@ Supported target platforms: **Android**, **iOS**, **macOS**, **Windows**, **Linu
 
 ### 4. Abbreviations
 - **Built-in Amateur Radio CW Dictionaries**: Pre-loaded with standard English Q-codes/abbreviations (~49 entries) and Japanese Wabun abbreviations/Q-codes (~34 entries).
-- **Full CRUD & Persistence**: Search, filter (`All` / `English` / `Japanese`), add, edit, delete, reset to defaults, local JSON persistence on device, and JSON import/export.
+- **Full CRUD & Persistence**: Search, filter (`All` / `English` / `Japanese`), add, edit, delete, reset to defaults, local JSON persistence on device (`localStorage` on web), and JSON import/export.
 
 ---
 
@@ -73,6 +73,7 @@ lib/
 - **iOS**: `NSMicrophoneUsageDescription` in `ios/Runner/Info.plist`
 - **macOS**: `NSMicrophoneUsageDescription` in `macos/Runner/Info.plist`, plus `com.apple.security.network.client`, `com.apple.security.files.user-selected.read-write`, and `com.apple.security.device.audio-input` in entitlements.
 - **Windows**: Media Foundation audio decoder channel in `windows/runner/audio_decoder_channel.cpp`.
+- **Web**: Uses browser Web Audio API (`decodeAudioData`) for compressed audio formats, `localStorage` for abbreviation persistence, and browser microphone permissions via `record_web` (requires HTTPS or `localhost`). Remote audio URLs must allow CORS.
 
 ---
 
@@ -84,7 +85,7 @@ dart analyze --fatal-infos
 flutter test --reporter expanded
 ```
 
-Build standalone native packages:
+Build standalone native and web packages:
 
 ```bash
 flutter build apk --release        # Android APK
@@ -92,4 +93,6 @@ flutter build ios --release        # iOS
 flutter build macos --release      # macOS .app
 flutter build windows --release    # Windows .exe
 flutter build linux --release      # Linux executable
+flutter build web --release        # Web app (JavaScript, build/web)
+flutter build web --wasm           # Web app (WebAssembly, build/web)
 ```

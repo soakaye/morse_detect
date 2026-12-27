@@ -111,6 +111,7 @@ abstract final class AudioConstants {
   static const String abbreviationsExportFileName = 'abbreviations_export.json';
   static const String webStorageKeyAbbreviations =
       'morse_detect_abbreviations_v1';
+  static const String webStorageKeyPrefix = 'morse_detect_storage_v1_';
   static const String pathSeparator = '/';
   static const String windowsSeparator = r'\';
 

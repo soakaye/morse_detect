@@ -1,14 +1,36 @@
 import 'dart:typed_data';
 
-import 'platform_io_stub.dart' if (dart.library.io) 'platform_io_native.dart'
-    as impl;
+import '../models/audio_buffer.dart';
+import 'platform_io_stub.dart'
+    if (dart.library.io) 'platform_io_native.dart'
+    if (dart.library.js_interop) 'platform_io_web.dart' as impl;
 
 /// Platform-neutral abstraction over native filesystem, Isolate, and process IO.
 abstract final class PlatformIo {
   /// Runs [computation] on a background Isolate on native platforms, or
-  /// asynchronously on the main event loop on web preview builds.
+  /// asynchronously on the main event loop on web builds.
   static Future<T> runInBackground<T>(T Function() computation) =>
       impl.runInBackgroundImpl<T>(computation);
+
+  /// Returns true when compressed audio bytes can be decoded directly in memory
+  /// (e.g., via the browser Web Audio API).
+  static bool get supportsInMemoryAudioDecode =>
+      impl.supportsInMemoryAudioDecodeImpl;
+
+  /// Decodes compressed audio [bytes] into a mono [AudioBuffer] in memory on
+  /// platforms where [supportsInMemoryAudioDecode] is true.
+  static Future<AudioBuffer> decodeAudioBytesInMemory({
+    required Uint8List bytes,
+    required String sourceLabel,
+    double? clipStartSec,
+    double? clipDurationSec,
+  }) =>
+      impl.decodeAudioBytesInMemoryImpl(
+        bytes: bytes,
+        sourceLabel: sourceLabel,
+        clipStartSec: clipStartSec,
+        clipDurationSec: clipDurationSec,
+      );
 
   /// Reads raw bytes from a local filesystem [filePath] (native platforms only).
   static Future<Uint8List> readFileBytes(String filePath) =>
@@ -26,7 +48,7 @@ abstract final class PlatformIo {
   static Future<String> allocateTempWavPath() => impl.allocateTempWavPathImpl();
 
   /// Persists surrounding and isolated WAV clips to temporary files on native
-  /// platforms; returns `(null, null)` on web preview builds.
+  /// platforms; returns `(null, null)` on web builds.
   static Future<({String? surroundingPath, String? isolatedPath})>
       persistWavClips({
     required Uint8List surroundingWavBytes,

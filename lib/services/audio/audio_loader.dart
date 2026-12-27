@@ -11,18 +11,32 @@ import '../platform_io.dart';
 import 'platform_audio_decoder.dart';
 import 'wav_codec.dart';
 
+/// Function signature for decoding compressed audio bytes directly in memory.
+typedef InMemoryAudioDecoder = Future<AudioBuffer> Function({
+  required Uint8List bytes,
+  required String sourceLabel,
+  double? clipStartSec,
+  double? clipDurationSec,
+});
+
 /// Loads and normalizes audio from local files, in-memory bytes, direct HTTP
-/// URLs, and media URLs across native and web preview platforms.
+/// URLs, and media URLs across native and web platforms.
 class AudioLoader {
   /// Creates an [AudioLoader] with optional injectable dependencies for testing.
   AudioLoader({
     http.Client? httpClient,
     NativeAudioDecoder? nativeDecoder,
+    InMemoryAudioDecoder? inMemoryDecoder,
   })  : _httpClient = httpClient ?? http.Client(),
-        _nativeDecoder = nativeDecoder ?? PlatformAudioDecoder();
+        _nativeDecoder = nativeDecoder ?? PlatformAudioDecoder(),
+        _inMemoryDecoder = inMemoryDecoder ??
+            (PlatformIo.supportsInMemoryAudioDecode
+                ? PlatformIo.decodeAudioBytesInMemory
+                : null);
 
   final http.Client _httpClient;
   final NativeAudioDecoder _nativeDecoder;
+  final InMemoryAudioDecoder? _inMemoryDecoder;
 
   /// Loads raw audio [bytes] (e.g., from web file picker or memory buffer).
   Future<AudioBuffer> loadFromBytes({
@@ -48,6 +62,16 @@ class AudioLoader {
     if (extension.isNotEmpty &&
         !AudioConstants.supportedExtensions.contains(extension)) {
       throw const FormatException(UiStrings.errorUnsupportedFormat);
+    }
+
+    final InMemoryAudioDecoder? inMemoryDecoder = _inMemoryDecoder;
+    if (inMemoryDecoder != null) {
+      return inMemoryDecoder(
+        bytes: bytes,
+        sourceLabel: sourceLabel,
+        clipStartSec: clipStartSec,
+        clipDurationSec: clipDurationSec,
+      );
     }
 
     final String suffix = extension.isEmpty
@@ -172,6 +196,16 @@ class AudioLoader {
     if (WavCodec.isWavBytes(bytes)) {
       return WavCodec.decodeBytes(
         bytes,
+        sourceLabel: label,
+        clipStartSec: clipStartSec,
+        clipDurationSec: clipDurationSec,
+      );
+    }
+
+    final InMemoryAudioDecoder? inMemoryDecoder = _inMemoryDecoder;
+    if (inMemoryDecoder != null) {
+      return inMemoryDecoder(
+        bytes: bytes,
         sourceLabel: label,
         clipStartSec: clipStartSec,
         clipDurationSec: clipDurationSec,

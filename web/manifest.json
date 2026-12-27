@@ -1,12 +1,12 @@
 {
-    "name": "morse_detect",
-    "short_name": "morse_detect",
+    "name": "Morse Signal Detector",
+    "short_name": "Morse Detect",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#0b1120",
+    "theme_color": "#0b1120",
+    "description": "Standalone cross-platform International and Japanese Wabun Morse code signal detector.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

@@ -62,13 +62,15 @@ class ProcessedSignal {
 /// localization, bandpass envelope extraction, and visualization decimation.
 abstract final class SignalProcessor {
   /// Detects the dominant single-tone carrier frequency in [[minHz], [maxHz]],
-  /// optionally skipping frequencies in [excludedFreqRanges].
+  /// optionally skipping frequencies in [excludedFreqRanges] or ranking by
+  /// narrowband spectral purity when [preferNarrowbandPure] is enabled.
   static double detectCarrierFrequency({
     required Float64List samples,
     required int sampleRateHz,
     double minHz = SignalConstants.defaultMinCarrierHz,
     double maxHz = SignalConstants.defaultMaxCarrierHz,
     List<FreqExclusionRange> excludedFreqRanges = const <FreqExclusionRange>[],
+    bool preferNarrowbandPure = false,
   }) {
     if (samples.length < SignalConstants.minAnalysisSamples) {
       throw const FormatException(UiStrings.errorAudioTooShort);
@@ -125,24 +127,90 @@ abstract final class SignalProcessor {
     }
 
     int peakBin = MathConstants.intMinusOne;
-    double peakMag = MathConstants.doubleMinusOne;
-    for (int bin = minBin; bin <= maxBin; bin++) {
-      final double freqHz = bin * freqStep;
-      if (_isExcludedFreq(freqHz, excludedFreqRanges)) {
-        continue;
+    double peakScore = MathConstants.doubleMinusOne;
+    if (preferNarrowbandPure) {
+      final List<double> flankScratch = <double>[];
+      for (int bin = minBin; bin <= maxBin; bin++) {
+        final double freqHz = bin * freqStep;
+        if (_isExcludedFreq(freqHz, excludedFreqRanges)) {
+          continue;
+        }
+        flankScratch.clear();
+        final int leftOuter =
+            math.max(MathConstants.intOne, bin - SignalConstants.manualCarrierFlankOuterBins);
+        final int leftInner = bin - SignalConstants.manualCarrierFlankExcludeBins;
+        final int rightInner = bin + SignalConstants.manualCarrierFlankExcludeBins;
+        final int rightOuter = math.min(
+          magnitudes.length - MathConstants.intOne,
+          bin + SignalConstants.manualCarrierFlankOuterBins,
+        );
+        for (int k = leftOuter; k < leftInner; k++) {
+          flankScratch.add(magnitudes[k]);
+        }
+        for (int k = rightInner + MathConstants.intOne; k <= rightOuter; k++) {
+          flankScratch.add(magnitudes[k]);
+        }
+        double flankMed = MathConstants.normEpsilon;
+        if (flankScratch.isNotEmpty) {
+          flankScratch.sort();
+          flankMed = flankScratch[flankScratch.length ~/ MathConstants.intTwo] +
+              MathConstants.normEpsilon;
+        }
+        final double prom = magnitudes[bin] / flankMed;
+        double subRatio = 0.0;
+        final int subBin = bin ~/ MathConstants.intTwo;
+        if (subBin >= MathConstants.intTwo &&
+            subBin + MathConstants.intOne < magnitudes.length) {
+          final double subPeak = math.max(
+            magnitudes[subBin],
+            math.max(
+              magnitudes[subBin - MathConstants.intOne],
+              magnitudes[subBin + MathConstants.intOne],
+            ),
+          );
+          final int subL = math.max(
+            0,
+            subBin - SignalConstants.blockSubharmonicFlankOffsetBins,
+          );
+          final int subR = math.min(
+            magnitudes.length - MathConstants.intOne,
+            subBin + SignalConstants.blockSubharmonicFlankOffsetBins,
+          );
+          final double subFlank = (magnitudes[subL] + magnitudes[subR]) *
+                  MathConstants.doubleHalf +
+              MathConstants.normEpsilon;
+          if (subPeak / subFlank >=
+              SignalConstants.blockSubharmonicMinProminence) {
+            subRatio = subPeak / (magnitudes[bin] + MathConstants.normEpsilon);
+          }
+        }
+        final double score = prom /
+            (MathConstants.doubleOne +
+                SignalConstants.manualCarrierHarmonicPenaltyWeight * subRatio);
+        if (score > peakScore) {
+          peakScore = score;
+          peakBin = bin;
+        }
       }
-      if (magnitudes[bin] > peakMag) {
-        peakMag = magnitudes[bin];
-        peakBin = bin;
+    } else {
+      for (int bin = minBin; bin <= maxBin; bin++) {
+        final double freqHz = bin * freqStep;
+        if (_isExcludedFreq(freqHz, excludedFreqRanges)) {
+          continue;
+        }
+        if (magnitudes[bin] > peakScore) {
+          peakScore = magnitudes[bin];
+          peakBin = bin;
+        }
       }
     }
 
     if (peakBin < 0) {
       peakBin = minBin;
-      peakMag = magnitudes[minBin];
+      double fallbackMax = magnitudes[minBin];
       for (int bin = minBin + MathConstants.intOne; bin <= maxBin; bin++) {
-        if (magnitudes[bin] > peakMag) {
-          peakMag = magnitudes[bin];
+        if (magnitudes[bin] > fallbackMax) {
+          fallbackMax = magnitudes[bin];
           peakBin = bin;
         }
       }
@@ -186,18 +254,20 @@ abstract final class SignalProcessor {
       return process(buffer: buffer, config: config);
     }
 
+    final ({double minHz, double maxHz}) effectiveRange =
+        _effectiveCarrierRange(config);
     final double searchMinHz = hintCarrierHz != null
         ? math.max(
-            config.minCarrierHz,
+            effectiveRange.minHz,
             hintCarrierHz - SignalConstants.carrierRefineHalfWidthHz,
           )
-        : config.minCarrierHz;
+        : effectiveRange.minHz;
     final double searchMaxHz = hintCarrierHz != null
         ? math.min(
-            config.maxCarrierHz,
+            effectiveRange.maxHz,
             hintCarrierHz + SignalConstants.carrierRefineHalfWidthHz,
           )
-        : config.maxCarrierHz;
+        : effectiveRange.maxHz;
 
     final Float64List coreSlice = _slice(allSamples, safeStart, safeEnd);
     final double carrierHz = config.carrierFreqOverrideHz ??
@@ -221,12 +291,15 @@ abstract final class SignalProcessor {
       samples: scanSlice,
       sampleRateHz: sampleRateHz,
       carrierHz: carrierHz,
+      bandpassHalfWidthHz: config.bandpassHalfWidthHz,
     );
     final _SampleSpan localSpan = _locateActiveSpan(
       envelope: scanEnvelope,
       sampleRateHz: sampleRateHz,
       thresholdRatio: config.thresholdRatio,
       minPulseMs: config.minPulseMs,
+      anchorStartSample: safeStart - scanStart,
+      anchorEndSample: safeEnd - scanStart,
     );
 
     final int refinedStart = scanStart + localSpan.startSample;
@@ -285,6 +358,8 @@ abstract final class SignalProcessor {
     double signalEndSec;
     Float64List? fullEnvelope;
 
+    final ({double minHz, double maxHz}) effectiveRange =
+        _effectiveCarrierRange(config);
     if (!config.autoDetectWindow &&
         (config.windowStartSec != null || config.windowEndSec != null)) {
       final double reqStart = config.windowStartSec ?? 0.0;
@@ -302,8 +377,9 @@ abstract final class SignalProcessor {
           detectCarrierFrequency(
             samples: manualSlice,
             sampleRateHz: sampleRateHz,
-            minHz: config.minCarrierHz,
-            maxHz: config.maxCarrierHz,
+            minHz: effectiveRange.minHz,
+            maxHz: effectiveRange.maxHz,
+            preferNarrowbandPure: config.enableHarmonicRejection,
           );
       signalStartSec = buffer.baseOffsetSeconds + startSample / sampleRateHz;
       signalEndSec = buffer.baseOffsetSeconds + endSample / sampleRateHz;
@@ -312,14 +388,15 @@ abstract final class SignalProcessor {
           detectCarrierFrequency(
             samples: allSamples,
             sampleRateHz: sampleRateHz,
-            minHz: config.minCarrierHz,
-            maxHz: config.maxCarrierHz,
+            minHz: effectiveRange.minHz,
+            maxHz: effectiveRange.maxHz,
           );
 
       fullEnvelope = _extractSmoothedEnvelope(
         samples: allSamples,
         sampleRateHz: sampleRateHz,
         carrierHz: carrierHz,
+        bandpassHalfWidthHz: config.bandpassHalfWidthHz,
       );
       final _SampleSpan activeSpan = _locateActiveSpan(
         envelope: fullEnvelope,
@@ -381,6 +458,25 @@ abstract final class SignalProcessor {
     );
   }
 
+  static ({double minHz, double maxHz}) _effectiveCarrierRange(
+    AnalysisConfig config,
+  ) {
+    double minHz = config.minCarrierHz;
+    double maxHz = config.maxCarrierHz;
+    final double? hp = config.highPassCutoffHz;
+    if (hp != null && hp > 0.0) {
+      minHz = math.max(minHz, hp);
+    }
+    final double? lp = config.lowPassCutoffHz;
+    if (lp != null && lp > 0.0) {
+      maxHz = math.min(maxHz, lp);
+    }
+    if (maxHz <= minHz + SignalConstants.manualCarrierMinSpanHz) {
+      return (minHz: config.minCarrierHz, maxHz: config.maxCarrierHz);
+    }
+    return (minHz: minHz, maxHz: maxHz);
+  }
+
   static bool _isExcludedFreq(
     double freqHz,
     List<FreqExclusionRange> excludedFreqRanges,
@@ -418,6 +514,7 @@ abstract final class SignalProcessor {
             samples: segment,
             sampleRateHz: sampleRateHz,
             carrierHz: carrierHz,
+            bandpassHalfWidthHz: config.bandpassHalfWidthHz,
           );
 
     final ({double highThreshold, double lowThreshold, double robustHigh})
@@ -512,12 +609,13 @@ abstract final class SignalProcessor {
     required Float64List samples,
     required int sampleRateHz,
     required double carrierHz,
+    double bandpassHalfWidthHz = SignalConstants.defaultBandpassHalfWidthHz,
   }) {
     final Float64List narrowFiltered = ButterworthFilter.bandpassFiltfilt(
       signal: samples,
       sampleRateHz: sampleRateHz,
-      lowCutHz: carrierHz - SignalConstants.narrowBandpassHalfWidthHz,
-      highCutHz: carrierHz + SignalConstants.narrowBandpassHalfWidthHz,
+      lowCutHz: carrierHz - bandpassHalfWidthHz,
+      highCutHz: carrierHz + bandpassHalfWidthHz,
     );
     final int smoothSamples = math.max(
       MathConstants.intOne,
@@ -605,19 +703,37 @@ abstract final class SignalProcessor {
     required int sampleRateHz,
     required double thresholdRatio,
     required double minPulseMs,
+    int? anchorStartSample,
+    int? anchorEndSample,
   }) {
-    double maxVal = 0.0;
-    for (int i = 0; i < envelope.length; i++) {
-      if (envelope[i] > maxVal) {
-        maxVal = envelope[i];
-      }
-    }
-    if (maxVal <= MathConstants.normEpsilon) {
-      return _SampleSpan(startSample: 0, endSample: envelope.length);
+    if (envelope.isEmpty) {
+      return const _SampleSpan(startSample: 0, endSample: 0);
     }
 
-    final double threshold = maxVal *
-        math.min(thresholdRatio, SignalConstants.autoRegionActiveRatio);
+    final int scanStart = anchorStartSample != null
+        ? math.max(0, math.min(anchorStartSample, envelope.length))
+        : 0;
+    final int scanEnd = anchorEndSample != null
+        ? math.max(scanStart, math.min(anchorEndSample, envelope.length))
+        : envelope.length;
+    final Float64List refEnvelope =
+        (scanEnd - scanStart >= SignalConstants.minAnalysisSamples)
+            ? Float64List.sublistView(envelope, scanStart, scanEnd)
+            : envelope;
+
+    final ({double highThreshold, double lowThreshold, double robustHigh})
+        thresholds = PulseExtractor.computeEnvelopeThresholds(
+      envelope: refEnvelope,
+      thresholdRatio: math.min(
+        thresholdRatio,
+        SignalConstants.autoRegionActiveRatio,
+      ),
+    );
+    if (thresholds.robustHigh <= MathConstants.normEpsilon) {
+      return _SampleSpan(startSample: scanStart, endSample: scanEnd);
+    }
+
+    final double threshold = thresholds.highThreshold;
     final int minRunSamples = math.max(
       SignalConstants.autoRegionMinSamples,
       ((minPulseMs / MathConstants.millisecondsPerSecond) * sampleRateHz)
@@ -628,7 +744,7 @@ abstract final class SignalProcessor {
     int lastActive = MathConstants.intMinusOne;
     int runStart = MathConstants.intMinusOne;
 
-    for (int i = 0; i < envelope.length; i++) {
+    for (int i = scanStart; i < scanEnd; i++) {
       final bool isActive = envelope[i] > threshold;
       if (isActive && runStart < 0) {
         runStart = i;
@@ -643,15 +759,15 @@ abstract final class SignalProcessor {
         runStart = MathConstants.intMinusOne;
       }
     }
-    if (runStart >= 0 && envelope.length - runStart >= minRunSamples) {
+    if (runStart >= 0 && scanEnd - runStart >= minRunSamples) {
       if (firstActive < 0) {
         firstActive = runStart;
       }
-      lastActive = envelope.length;
+      lastActive = scanEnd;
     }
 
     if (firstActive < 0 || lastActive <= firstActive) {
-      return _SampleSpan(startSample: 0, endSample: envelope.length);
+      return _SampleSpan(startSample: scanStart, endSample: scanEnd);
     }
     return _SampleSpan(startSample: firstActive, endSample: lastActive);
   }

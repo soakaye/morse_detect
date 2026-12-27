@@ -14,6 +14,8 @@ class AdvancedParamsPanel extends StatelessWidget {
     super.key,
     required this.config,
     required this.carrierController,
+    required this.highPassController,
+    required this.lowPassController,
     required this.windowStartController,
     required this.windowEndController,
     required this.minPulseController,
@@ -32,6 +34,12 @@ class AdvancedParamsPanel extends StatelessWidget {
 
   /// Controller for optional carrier frequency override (Hz).
   final TextEditingController carrierController;
+
+  /// Controller for optional high-pass pre-filter cutoff (Hz).
+  final TextEditingController highPassController;
+
+  /// Controller for optional low-pass pre-filter cutoff (Hz).
+  final TextEditingController lowPassController;
 
   /// Controller for manual window start offset (s).
   final TextEditingController windowStartController;
@@ -103,7 +111,13 @@ class AdvancedParamsPanel extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
-                const Text(UiStrings.contextMarginLabel),
+                const Expanded(
+                  child: Text(
+                    UiStrings.contextMarginLabel,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: AppConstants.spacingXs),
                 Text(
                   '${config.contextMarginSec.toStringAsFixed(MathConstants.decimalsTwo)}${UiStrings.unitSeconds}',
                   style: const TextStyle(
@@ -128,7 +142,13 @@ class AdvancedParamsPanel extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
-                const Text(UiStrings.blockMinGapLabel),
+                const Expanded(
+                  child: Text(
+                    UiStrings.blockMinGapLabel,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: AppConstants.spacingXs),
                 Text(
                   '${config.blockMinGapSec.toStringAsFixed(MathConstants.decimalsOne)}${UiStrings.unitSeconds}',
                   style: const TextStyle(
@@ -153,7 +173,13 @@ class AdvancedParamsPanel extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
-                const Text(UiStrings.blockMinPulsesLabel),
+                const Expanded(
+                  child: Text(
+                    UiStrings.blockMinPulsesLabel,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: AppConstants.spacingXs),
                 Text(
                   config.blockMinPulses.toString(),
                   style: const TextStyle(
@@ -241,9 +267,88 @@ class AdvancedParamsPanel extends StatelessWidget {
           ),
           const SizedBox(height: AppConstants.spacingSm),
           Row(
+            children: <Widget>[
+              Expanded(
+                child: TextField(
+                  controller: highPassController,
+                  enabled: !isBusy,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: UiStrings.highPassCutoffLabel,
+                    hintText: UiStrings.offHint,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppConstants.spacingSm),
+              Expanded(
+                child: TextField(
+                  controller: lowPassController,
+                  enabled: !isBusy,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: UiStrings.lowPassCutoffLabel,
+                    hintText: UiStrings.offHint,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppConstants.spacingSm),
+          Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
-              const Text(UiStrings.thresholdRatioLabel),
+              const Expanded(
+                child: Text(
+                  UiStrings.bandpassWidthLabel,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: AppConstants.spacingXs),
+              Text(
+                '${config.bandpassHalfWidthHz.toStringAsFixed(MathConstants.decimalsZero)}${UiStrings.unitHz}',
+                style: const TextStyle(
+                  fontFamily: AppConstants.monospaceFontFamily,
+                ),
+              ),
+            ],
+          ),
+          Slider(
+            value: config.bandpassHalfWidthHz.clamp(
+              SignalConstants.minBandpassHalfWidthHz,
+              SignalConstants.maxBandpassHalfWidthHz,
+            ),
+            min: SignalConstants.minBandpassHalfWidthHz,
+            max: SignalConstants.maxBandpassHalfWidthHz,
+            onChanged: isBusy
+                ? null
+                : (double val) {
+                    onConfigChanged(config.copyWith(bandpassHalfWidthHz: val));
+                  },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(UiStrings.harmonicRejectionLabel),
+            value: config.enableHarmonicRejection,
+            onChanged: isBusy
+                ? null
+                : (bool val) {
+                    onConfigChanged(
+                      config.copyWith(enableHarmonicRejection: val),
+                    );
+                  },
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              const Expanded(
+                child: Text(
+                  UiStrings.thresholdRatioLabel,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: AppConstants.spacingXs),
               Text(
                 '${(config.thresholdRatio * MathConstants.doubleOneHundred).toStringAsFixed(MathConstants.decimalsZero)}${UiStrings.unitPercent}',
                 style: const TextStyle(
