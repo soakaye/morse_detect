@@ -325,4 +325,69 @@ abstract final class UiStrings {
   static const String jsonKeyCombinedMorsePattern = 'combined_morse_pattern';
   static const String jsonKeyCombinedInternational = 'combined_international';
   static const String jsonKeyCombinedWabun = 'combined_wabun';
+
+  /// Bidirectional translation language labels.
+  static const String translationOffLabel = 'Translation: Off';
+  static const String myLanguageLabel = 'My Language';
+  static const String langNameEnglish = 'English';
+  static const String langNameJapanese = 'Japanese';
+  static const String langNameChineseSimplified = 'Chinese (Simplified)';
+  static const String langNameKorean = 'Korean';
+  static const String langNameSpanish = 'Spanish';
+  static const String langNameFrench = 'French';
+  static const String langNameGerman = 'German';
+  static const String langNameItalian = 'Italian';
+  static const String langNamePortuguese = 'Portuguese';
+  static const String langNameRussian = 'Russian';
+  static const String langNameArabic = 'Arabic';
+  static const String langNameHindi = 'Hindi';
+  static const String langNameThai = 'Thai';
+  static const String langNameVietnamese = 'Vietnamese';
+  static const String langNameIndonesian = 'Indonesian';
+
+  /// Translation engine badges.
+  static const String engineBadgeMlKit = 'Offline ML Kit';
+  static const String engineBadgeGoogle = 'Google Free';
+  static const String engineBadgeMyMemory = 'MyMemory Free';
+
+  /// Conversation translation controls and status labels.
+  static const String autoSendTranslationLabel = 'Auto-send translated TX';
+  static const String offlineModelsButton = 'Offline Models';
+  static const String offlineModelsTooltip =
+      'Manage on-device offline translation models';
+  static const String translateButton = 'Translate';
+  static const String translatingStatus = 'Translating...';
+  static const String retryTranslateButton = 'Retry';
+  static const String txPreviewLabel = 'Translated Morse Preview (editable)';
+  static const String clearPreviewTooltip = 'Clear translation preview';
+  static const String originalInputPrefix = 'Original: ';
+  static const String translatedPrefix = 'Translated: ';
+  static const String wabunKanjiWarningPrefix =
+      'Unencodable Wabun characters (edit to Kana before sending): ';
+  static const String translationFailedPrefix = 'Translation failed: ';
+  static const String errorTranslationBothBackendsFailed =
+      'Translation failed on both online providers. Check network connectivity or download offline models on mobile.';
+  static const String errorTranslationEmptyResponse =
+      'Translation provider returned an empty response.';
+  static const String errorTranslationHttpPrefix = 'Translation HTTP error: ';
+  static const String errorTranslationTimeout =
+      'Translation request timed out.';
+  static const String errorMlKitUnsupportedPlatform =
+      'Offline ML Kit translation is only supported on Android and iOS.';
+
+  /// Offline translation model management dialog strings.
+  static const String offlineModelsDialogTitle =
+      'Offline Translation Models (ML Kit)';
+  static const String offlineModelsDialogSubtitle =
+      'Download language models (~30 MB each) for offline translation on Android/iOS. Both your language and the Morse language (English or Japanese) must be downloaded to translate offline; other languages use free online APIs.';
+  static const String modelStatusDownloaded = 'Downloaded';
+  static const String modelStatusNotDownloaded = 'Not downloaded';
+  static const String modelStatusDownloading = 'Downloading...';
+  static const String downloadModelButton = 'Download';
+  static const String deleteModelTooltip = 'Delete offline model';
+  static const String closeButton = 'Close';
+  static const String modelDownloadSuccessPrefix = 'Downloaded offline model: ';
+  static const String modelDownloadFailedPrefix =
+      'Failed to download offline model: ';
+  static const String modelDeleteSuccessPrefix = 'Deleted offline model: ';
 }

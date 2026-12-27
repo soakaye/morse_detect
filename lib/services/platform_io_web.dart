@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:web/web.dart' as web;
 
 import '../constants/audio_constants.dart';
+import '../constants/translation_constants.dart';
 import '../constants/ui_strings.dart';
 import '../models/audio_buffer.dart';
 
@@ -136,6 +137,9 @@ final Map<String, String> _webAppDataFallback = <String, String>{};
 String _storageKeyForFile(String fileName) {
   if (fileName == AudioConstants.abbreviationsCustomFileName) {
     return AudioConstants.webStorageKeyAbbreviations;
+  }
+  if (fileName == TranslationConstants.settingsFileName) {
+    return TranslationConstants.webStorageKeySettings;
   }
   return '${AudioConstants.webStorageKeyPrefix}$fileName';
 }

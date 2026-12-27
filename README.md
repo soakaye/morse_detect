@@ -23,6 +23,11 @@ Supported target platforms: **Android**, **iOS**, **macOS**, **Windows**, **Linu
 - **English / Japanese Switch**: Toggle language mode for both incoming decoding/expansion and outgoing encoding/transmission.
 - **Hybrid Microphone RX & File RX**: Start/stop live PCM16 microphone capture with a real-time RMS level meter and optional automatic silence-timeout commit (`1.8 s` after detected tone onset), or import an audio file directly into the chat timeline.
 - **Interactive Chat Timeline**: Displays Morse patterns, decoded/raw CW text, expanded natural sentences, expansion chips, audio replay, and an **Inspect Waveform** button that opens the received signal inside the Analyze tab.
+- **Bidirectional Multilingual Translation (Free, Offline-First on Mobile)**: Select your language (`Translation: Off` or 15 major languages) in the Conversation toolbar while keeping the Morse side in English (International) or Japanese (Wabun).
+  - **Android & iOS**: Uses on-device Google ML Kit Translation strictly for language models you explicitly download in **Offline Models** (~30 MB each; no automatic downloads).
+  - **Desktop, Web & Non-Downloaded Mobile Languages**: Routes to free, API-key-free REST endpoints (Google Translate free endpoint primary with `dt=rm` romanization, MyMemory official free API fallback).
+  - **RX Auto-Translate & TX Preview / Auto-Send**: Received messages translate automatically with engine badges and inline retry on failure. Outgoing messages default to an editable **Translate** preview before **Send TX**, with an optional **Auto-send translated TX** toggle.
+  - **Wabun Romaji-to-Katakana Conversion**: Translating into Japanese Wabun converts Kanji readings from Google `dt=rm` into Katakana using a pure-Dart Hepburn/Kunrei converter, and pauses with an inline warning if unencodable Kanji remains offline so you can edit it to Kana before sending.
 
 ### 4. Abbreviations
 - **Built-in Amateur Radio CW Dictionaries**: Pre-loaded with standard English Q-codes/abbreviations (~49 entries) and Japanese Wabun abbreviations/Q-codes (~34 entries).

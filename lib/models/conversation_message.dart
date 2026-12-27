@@ -4,6 +4,8 @@ import 'abbreviation_transform_result.dart';
 import 'analysis_result.dart';
 import 'encoded_morse_sequence.dart';
 import 'morse_language.dart';
+import 'translation_language.dart';
+import 'translation_models.dart';
 
 /// Indicates whether a conversation entry was received or transmitted.
 enum MessageDirection {
@@ -41,6 +43,12 @@ class ConversationMessage {
     this.source,
     this.analysisResult,
     this.analysisBlockIndex = 0,
+    this.translatedText,
+    this.translatedLanguage,
+    this.translationEngine,
+    this.isTranslating = false,
+    this.translationError,
+    this.originalInputText,
   });
 
   /// Unique message identifier.
@@ -61,7 +69,7 @@ class ConversationMessage {
   /// Decoded CW text (RX) or encoded CW text (TX).
   final String rawText;
 
-  /// Expanded readable sentence (RX) or original user message (TX).
+  /// Expanded readable sentence (RX) or original/translated CW sentence (TX).
   final String expandedSentence;
 
   /// Matched abbreviation annotations.
@@ -84,4 +92,58 @@ class ConversationMessage {
 
   /// Zero-based block index inside [analysisResult] associated with this bubble.
   final int analysisBlockIndex;
+
+  /// Translated message text shown for received messages.
+  final String? translatedText;
+
+  /// Target language of [translatedText].
+  final TranslationLanguage? translatedLanguage;
+
+  /// Backend engine that produced the translation.
+  final TranslationEngine? translationEngine;
+
+  /// True while an asynchronous translation request is running.
+  final bool isTranslating;
+
+  /// Human-readable error message when translation failed.
+  final String? translationError;
+
+  /// Original user-entered text before translating for TX.
+  final String? originalInputText;
+
+  /// Returns a copy with updated translation or metadata fields.
+  ConversationMessage copyWith({
+    String? translatedText,
+    TranslationLanguage? translatedLanguage,
+    TranslationEngine? translationEngine,
+    bool? isTranslating,
+    String? translationError,
+    bool clearTranslationError = false,
+    String? originalInputText,
+  }) {
+    return ConversationMessage(
+      id: id,
+      direction: direction,
+      language: language,
+      timestamp: timestamp,
+      morsePattern: morsePattern,
+      rawText: rawText,
+      expandedSentence: expandedSentence,
+      annotations: annotations,
+      wavBytes: wavBytes,
+      replayPulses: replayPulses,
+      replayDurationSec: replayDurationSec,
+      source: source,
+      analysisResult: analysisResult,
+      analysisBlockIndex: analysisBlockIndex,
+      translatedText: translatedText ?? this.translatedText,
+      translatedLanguage: translatedLanguage ?? this.translatedLanguage,
+      translationEngine: translationEngine ?? this.translationEngine,
+      isTranslating: isTranslating ?? this.isTranslating,
+      translationError: clearTranslationError
+          ? null
+          : (translationError ?? this.translationError),
+      originalInputText: originalInputText ?? this.originalInputText,
+    );
+  }
 }

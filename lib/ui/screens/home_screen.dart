@@ -22,6 +22,8 @@ import '../../models/encoded_morse_sequence.dart';
 import '../../models/morse_block_result.dart';
 import '../../models/morse_language.dart';
 import '../../models/pulse_event.dart';
+import '../../models/translation_language.dart';
+import '../../models/translation_models.dart';
 import '../../services/analysis_pipeline.dart';
 import '../../services/audio/audio_loader.dart';
 import '../../services/audio/audio_playback_service.dart';
@@ -31,12 +33,16 @@ import '../../services/audio/morse_transmitter.dart';
 import '../../services/morse/abbreviation_repository.dart';
 import '../../services/morse/abbreviation_service.dart';
 import '../../services/morse/morse_encoder.dart';
+import '../../services/translation/conversation_translation_service.dart';
+import '../../services/translation/romaji_to_katakana.dart';
+import '../../services/translation/translation_settings_repository.dart';
 import '../widgets/abbreviations_tab.dart';
 import '../widgets/advanced_params_panel.dart';
 import '../widgets/conversation_tab.dart';
 import '../widgets/detected_blocks_panel.dart';
 import '../widgets/input_source_panel.dart';
 import '../widgets/morse_result_card.dart';
+import '../widgets/offline_models_dialog.dart';
 import '../widgets/pulse_timing_table.dart';
 import '../widgets/signal_charts_panel.dart';
 import '../widgets/transmit_tab.dart';
@@ -54,6 +60,8 @@ class HomeScreen extends StatefulWidget {
     this.playbackService,
     this.micRecorderService,
     this.abbreviationRepository,
+    this.translationService,
+    this.translationSettingsRepository,
     this.initialResult,
     this.initialBuffer,
   });
@@ -79,6 +87,12 @@ class HomeScreen extends StatefulWidget {
   /// Optional injected abbreviation repository (useful for tests).
   final AbbreviationRepository? abbreviationRepository;
 
+  /// Optional injected conversation translation service (useful for tests).
+  final ConversationTranslationService? translationService;
+
+  /// Optional injected translation settings repository (useful for tests).
+  final TranslationSettingsRepository? translationSettingsRepository;
+
   /// Optional initial analysis result (useful for widget tests).
   final AnalysisResult? initialResult;
 
@@ -96,9 +110,12 @@ class _HomeScreenState extends State<HomeScreen> {
   late final MorseTransmitter _transmitter;
   late final MicRecorderService _micRecorder;
   late final AbbreviationRepository _abbreviationRepo;
+  late final ConversationTranslationService _translationService;
+  late final TranslationSettingsRepository _translationSettingsRepo;
   late final bool _ownsLoader;
   late final bool _ownsPlayback;
   late final bool _ownsMic;
+  late final bool _ownsTranslationService;
 
   final TextEditingController _urlController = TextEditingController();
   final TextEditingController _clipStartController = TextEditingController();
@@ -125,6 +142,7 @@ class _HomeScreenState extends State<HomeScreen> {
         .toStringAsFixed(MathConstants.decimalsZero),
   );
   final TextEditingController _composerController = TextEditingController();
+  final TextEditingController _txPreviewController = TextEditingController();
 
   int _selectedTabIndex = TransmitConstants.tabAnalyze;
   InputSourceMode _inputMode = InputSourceMode.file;
@@ -142,8 +160,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // Conversation tab state.
   MorseLanguage _conversationLanguage = MorseLanguage.english;
+  TranslationSettings _translationSettings = const TranslationSettings();
   bool _conversationAutoAbbrev = true;
   bool _conversationAutoCommit = true;
+  bool _isTranslatingTx = false;
+  bool _hasTxPreview = false;
+  String _txPreviewSourceText = '';
+  TranslationEngine? _txPreviewEngine;
+  List<String> _txPreviewUnencodableChars = const <String>[];
   final List<ConversationMessage> _conversationMessages =
       <ConversationMessage>[];
   double _micLevel = 0.0;
@@ -168,6 +192,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _ownsLoader = widget.audioLoader == null;
     _ownsPlayback = widget.playbackService == null;
     _ownsMic = widget.micRecorderService == null;
+    _ownsTranslationService = widget.translationService == null;
 
     _audioLoader = widget.audioLoader ?? AudioLoader();
     _pipeline = widget.analysisPipeline ?? const AnalysisPipeline();
@@ -176,6 +201,12 @@ class _HomeScreenState extends State<HomeScreen> {
     _micRecorder = widget.micRecorderService ?? RecordMicRecorderService();
     _abbreviationRepo =
         widget.abbreviationRepository ?? AbbreviationRepository();
+    _translationService =
+        widget.translationService ?? ConversationTranslationService();
+    _translationSettingsRepo =
+        widget.translationSettingsRepository ?? TranslationSettingsRepository();
+    _translationSettings = _translationSettingsRepo.settings;
+    _composerController.addListener(_handleComposerTextChanged);
 
     _cachedBuffer = widget.initialBuffer;
     _result = widget.initialResult;
@@ -215,6 +246,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     unawaited(_loadAbbreviations());
+    unawaited(_loadTranslationSettings());
   }
 
   Future<void> _loadAbbreviations() async {
@@ -222,6 +254,31 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) {
       setState(() {});
     }
+  }
+
+  Future<void> _loadTranslationSettings() async {
+    await _translationSettingsRepo.load();
+    if (mounted) {
+      setState(() {
+        _translationSettings = _translationSettingsRepo.settings;
+      });
+    }
+  }
+
+  void _handleComposerTextChanged() {
+    if (_hasTxPreview && _composerController.text.trim() != _txPreviewSourceText) {
+      if (mounted) {
+        setState(_clearTxPreviewState);
+      }
+    }
+  }
+
+  void _clearTxPreviewState() {
+    _hasTxPreview = false;
+    _txPreviewSourceText = '';
+    _txPreviewEngine = null;
+    _txPreviewUnencodableChars = const <String>[];
+    _txPreviewController.clear();
   }
 
   @override
@@ -233,6 +290,9 @@ class _HomeScreenState extends State<HomeScreen> {
     unawaited(_transmitter.dispose());
     if (_ownsMic) {
       unawaited(_micRecorder.dispose());
+    }
+    if (_ownsTranslationService) {
+      unawaited(_translationService.dispose());
     }
     if (_ownsPlayback) {
       unawaited(_playbackService.dispose());
@@ -252,7 +312,9 @@ class _HomeScreenState extends State<HomeScreen> {
     _dashThresholdController.dispose();
     _charGapController.dispose();
     _wordGapController.dispose();
+    _composerController.removeListener(_handleComposerTextChanged);
     _composerController.dispose();
+    _txPreviewController.dispose();
     super.dispose();
   }
 
@@ -404,17 +466,29 @@ class _HomeScreenState extends State<HomeScreen> {
         return ConversationTab(
           messages: _conversationMessages,
           language: _conversationLanguage,
+          userLanguage: _translationSettings.userLanguage,
           autoAbbreviate: _conversationAutoAbbrev,
           autoCommitSilence: _conversationAutoCommit,
+          autoSendTranslatedTx: _translationSettings.autoSendTranslatedTx,
+          supportsOfflineModels: _translationService.supportsOfflineModels,
           silenceTimeoutSec: TransmitConstants.defaultSilenceCommitSec,
           isRecording: _isRecordingMic,
+          isTranslatingTx: _isTranslatingTx,
+          hasTxPreview: _hasTxPreview,
           micLevel: _micLevel,
           visualState: _txVisualState,
           composerController: _composerController,
+          txPreviewController: _txPreviewController,
+          txPreviewEngine: _txPreviewEngine,
+          txPreviewUnencodableChars: _txPreviewUnencodableChars,
           onLanguageChanged: (MorseLanguage lang) {
             setState(() {
               _conversationLanguage = lang;
+              _clearTxPreviewState();
             });
+          },
+          onUserLanguageChanged: (TranslationLanguage lang) {
+            unawaited(_handleUserLanguageChanged(lang));
           },
           onAutoAbbreviateChanged: (bool val) {
             setState(() {
@@ -426,6 +500,17 @@ class _HomeScreenState extends State<HomeScreen> {
               _conversationAutoCommit = val;
             });
           },
+          onAutoSendTranslatedTxChanged: (bool val) {
+            unawaited(_handleAutoSendTranslatedTxChanged(val));
+          },
+          onManageOfflineModels: () => unawaited(_handleManageOfflineModels()),
+          onTranslateTxPreview: () => unawaited(_handleTranslateTxPreview()),
+          onClearTxPreview: () {
+            setState(_clearTxPreviewState);
+          },
+          onTxPreviewChanged: _handleTxPreviewChanged,
+          onRetryReceiveTranslation: (ConversationMessage msg) =>
+              unawaited(_translateReceivedMessage(msg)),
           onToggleMic: () => unawaited(_handleToggleConversationMic()),
           onReceiveFile: () => unawaited(_handleConversationReceiveFile()),
           onSendMessage: () => unawaited(_handleConversationSend()),
@@ -793,6 +878,10 @@ class _HomeScreenState extends State<HomeScreen> {
       final DateTime receivedAt = DateTime.now();
       final List<ConversationMessage> incomingMessages =
           <ConversationMessage>[];
+      final TranslationLanguage userLang = _translationSettings.userLanguage;
+      final bool shouldTranslateRx = userLang.isEnabled &&
+          userLang !=
+              TranslationLanguageX.fromMorseLanguage(_conversationLanguage);
 
       for (final MorseBlockResult block in rxResult.effectiveBlocks) {
         final String rawDecoded =
@@ -804,6 +893,7 @@ class _HomeScreenState extends State<HomeScreen> {
           language: _conversationLanguage,
           entries: _abbreviationRepo.entries,
         );
+        final bool hasDecodedText = expansion.expandedSentence.isNotEmpty;
 
         final double windowStart = block.plotData.windowStartSec;
         final double windowDuration = block.plotData.windowDurationSec;
@@ -831,9 +921,9 @@ class _HomeScreenState extends State<HomeScreen> {
             rawText: rawDecoded.isEmpty
                 ? UiStrings.noMorseDetectedMessage
                 : rawDecoded,
-            expandedSentence: expansion.expandedSentence.isEmpty
-                ? UiStrings.noMorseDetectedMessage
-                : expansion.expandedSentence,
+            expandedSentence: hasDecodedText
+                ? expansion.expandedSentence
+                : UiStrings.noMorseDetectedMessage,
             annotations: expansion.matches,
             wavBytes: block.isolatedWavBytes,
             replayPulses: rxReplayPulses,
@@ -841,6 +931,7 @@ class _HomeScreenState extends State<HomeScreen> {
             source: source,
             analysisResult: rxResult,
             analysisBlockIndex: block.blockIndex,
+            isTranslating: shouldTranslateRx && hasDecodedText,
           ),
         );
       }
@@ -850,27 +941,258 @@ class _HomeScreenState extends State<HomeScreen> {
           _conversationMessages.addAll(incomingMessages);
         });
       }
+
+      if (shouldTranslateRx) {
+        for (final ConversationMessage msg in incomingMessages) {
+          if (msg.isTranslating) {
+            unawaited(_translateReceivedMessage(msg));
+          }
+        }
+      }
     } catch (error) {
       _showMessage(_formatError(error));
     }
   }
 
-  Future<void> _handleConversationSend() async {
+  Future<void> _handleUserLanguageChanged(TranslationLanguage lang) async {
+    final TranslationSettings next =
+        _translationSettings.copyWith(userLanguage: lang);
+    setState(() {
+      _translationSettings = next;
+      _clearTxPreviewState();
+    });
+    await _translationSettingsRepo.save(next);
+  }
+
+  Future<void> _handleAutoSendTranslatedTxChanged(bool enabled) async {
+    final TranslationSettings next =
+        _translationSettings.copyWith(autoSendTranslatedTx: enabled);
+    setState(() {
+      _translationSettings = next;
+    });
+    await _translationSettingsRepo.save(next);
+  }
+
+  Future<void> _handleManageOfflineModels() async {
+    if (!mounted) {
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext context) => OfflineModelsDialog(
+        translationService: _translationService,
+        onShowMessage: _showMessage,
+      ),
+    );
+  }
+
+  void _handleTxPreviewChanged(String value) {
+    if (_conversationLanguage != MorseLanguage.japanese) {
+      return;
+    }
+    setState(() {
+      _txPreviewUnencodableChars =
+          RomajiToKatakana.findUnencodableWabunChars(value);
+    });
+  }
+
+  Future<void> _translateReceivedMessage(ConversationMessage target) async {
+    final int initialIdx = _conversationMessages
+        .indexWhere((ConversationMessage m) => m.id == target.id);
+    if (initialIdx != MathConstants.intMinusOne && mounted) {
+      setState(() {
+        _conversationMessages[initialIdx] =
+            _conversationMessages[initialIdx].copyWith(
+          isTranslating: true,
+          clearTranslationError: true,
+        );
+      });
+    }
+
+    try {
+      final TranslationResult translated =
+          await _translationService.translateForReceive(
+        text: target.expandedSentence,
+        morseLanguage: target.language,
+        userLanguage: _translationSettings.userLanguage,
+      );
+      if (!mounted) {
+        return;
+      }
+      final int idx = _conversationMessages
+          .indexWhere((ConversationMessage m) => m.id == target.id);
+      if (idx == MathConstants.intMinusOne) {
+        return;
+      }
+      setState(() {
+        _conversationMessages[idx] = _conversationMessages[idx].copyWith(
+          translatedText: translated.translatedText,
+          translatedLanguage: translated.targetLanguage,
+          translationEngine: translated.engine,
+          isTranslating: false,
+          clearTranslationError: true,
+        );
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      final int idx = _conversationMessages
+          .indexWhere((ConversationMessage m) => m.id == target.id);
+      if (idx == MathConstants.intMinusOne) {
+        return;
+      }
+      setState(() {
+        _conversationMessages[idx] = _conversationMessages[idx].copyWith(
+          isTranslating: false,
+          translationError: _formatError(error),
+        );
+      });
+    }
+  }
+
+  Future<void> _handleTranslateTxPreview() async {
     final String text = _composerController.text.trim();
     if (text.isEmpty) {
       _showMessage(UiStrings.errorEmptyTransmitText);
       return;
     }
 
+    setState(() {
+      _isTranslatingTx = true;
+    });
+
+    try {
+      final TranslationResult result =
+          await _translationService.translateForTransmit(
+        text: text,
+        userLanguage: _translationSettings.userLanguage,
+        morseLanguage: _conversationLanguage,
+      );
+      if (!mounted) {
+        return;
+      }
+      final String previewText = result.morseReadyText ?? result.translatedText;
+      setState(() {
+        _isTranslatingTx = false;
+        _hasTxPreview = true;
+        _txPreviewSourceText = text;
+        _txPreviewController.text = previewText;
+        _txPreviewEngine = result.engine;
+        _txPreviewUnencodableChars = result.unencodableWabunChars;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isTranslatingTx = false;
+      });
+      _showMessage('${UiStrings.translationFailedPrefix}${_formatError(error)}');
+    }
+  }
+
+  Future<void> _handleConversationSend() async {
+    final String composerText = _composerController.text.trim();
+    if (composerText.isEmpty && !_hasTxPreview) {
+      _showMessage(UiStrings.errorEmptyTransmitText);
+      return;
+    }
+
+    // Case 1: User already has a TX translation preview matching the composer.
+    if (_hasTxPreview &&
+        (composerText == _txPreviewSourceText || composerText.isEmpty)) {
+      final String cwText = _txPreviewController.text.trim();
+      if (cwText.isEmpty) {
+        _showMessage(UiStrings.errorEmptyTransmitText);
+        return;
+      }
+      await _encodeAndSendConversationMessage(
+        cwText: cwText,
+        originalInputText:
+            composerText.isNotEmpty ? composerText : _txPreviewSourceText,
+        engine: _txPreviewEngine,
+      );
+      return;
+    }
+
+    final TranslationLanguage userLang = _translationSettings.userLanguage;
+    final bool isTranslationActive = userLang.isEnabled &&
+        userLang !=
+            TranslationLanguageX.fromMorseLanguage(_conversationLanguage);
+
+    // Case 2: Translation active between user's language and Morse language.
+    if (isTranslationActive) {
+      if (!_translationSettings.autoSendTranslatedTx) {
+        await _handleTranslateTxPreview();
+        return;
+      }
+      setState(() {
+        _isTranslatingTx = true;
+      });
+      try {
+        final TranslationResult result =
+            await _translationService.translateForTransmit(
+          text: composerText,
+          userLanguage: userLang,
+          morseLanguage: _conversationLanguage,
+        );
+        if (!mounted) {
+          return;
+        }
+        final String readyText =
+            (result.morseReadyText ?? result.translatedText).trim();
+        if (result.hasUnencodableWabunChars) {
+          setState(() {
+            _isTranslatingTx = false;
+            _hasTxPreview = true;
+            _txPreviewSourceText = composerText;
+            _txPreviewController.text = readyText;
+            _txPreviewEngine = result.engine;
+            _txPreviewUnencodableChars = result.unencodableWabunChars;
+          });
+          return;
+        }
+        setState(() {
+          _isTranslatingTx = false;
+        });
+        await _encodeAndSendConversationMessage(
+          cwText: readyText,
+          originalInputText: composerText,
+          engine: result.engine,
+        );
+      } catch (error) {
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          _isTranslatingTx = false;
+        });
+        _showMessage(
+          '${UiStrings.translationFailedPrefix}${_formatError(error)}',
+        );
+      }
+      return;
+    }
+
+    // Case 3: Translation disabled or same language — direct transmit.
+    await _encodeAndSendConversationMessage(cwText: composerText);
+  }
+
+  Future<void> _encodeAndSendConversationMessage({
+    required String cwText,
+    String? originalInputText,
+    TranslationEngine? engine,
+  }) async {
     final TextCompressionResult compression = _conversationAutoAbbrev
         ? AbbreviationService.compress(
-            text: text,
+            text: cwText,
             language: _conversationLanguage,
             entries: _abbreviationRepo.entries,
           )
         : TextCompressionResult(
-            originalText: text,
-            compressedText: text,
+            originalText: cwText,
+            compressedText: cwText,
             appliedMatches: const <AbbreviationMatch>[],
           );
 
@@ -891,15 +1213,18 @@ class _HomeScreenState extends State<HomeScreen> {
       timestamp: DateTime.now(),
       morsePattern: encoded.formattedPattern,
       rawText: encoded.normalizedText,
-      expandedSentence: text,
+      expandedSentence: cwText,
       annotations: compression.appliedMatches,
       wavBytes: encoded.wavBytes,
       replayPulses: encoded.pulses,
       replayDurationSec: encoded.totalDurationSec,
+      originalInputText: originalInputText,
+      translationEngine: engine,
     );
 
     setState(() {
       _conversationMessages.add(message);
+      _clearTxPreviewState();
       _composerController.clear();
     });
     await _handleTransmitSequence(encoded);
