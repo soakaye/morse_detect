@@ -1,32 +1,69 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
-import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../../constants/audio_constants.dart';
 import '../../constants/math_constants.dart';
 import '../../constants/ui_strings.dart';
 import '../../models/audio_buffer.dart';
+import '../platform_io.dart';
 import 'platform_audio_decoder.dart';
 import 'wav_codec.dart';
 
-/// Loads and normalizes audio from local files, direct HTTP URLs, and media URLs.
+/// Loads and normalizes audio from local files, in-memory bytes, direct HTTP
+/// URLs, and media URLs across native and web preview platforms.
 class AudioLoader {
   /// Creates an [AudioLoader] with optional injectable dependencies for testing.
   AudioLoader({
     http.Client? httpClient,
     NativeAudioDecoder? nativeDecoder,
-    Future<Directory> Function()? tempDirProvider,
   })  : _httpClient = httpClient ?? http.Client(),
-        _nativeDecoder = nativeDecoder ?? PlatformAudioDecoder(),
-        _tempDirProvider = tempDirProvider ?? getTemporaryDirectory;
+        _nativeDecoder = nativeDecoder ?? PlatformAudioDecoder();
 
   final http.Client _httpClient;
   final NativeAudioDecoder _nativeDecoder;
-  final Future<Directory> Function() _tempDirProvider;
+
+  /// Loads raw audio [bytes] (e.g., from web file picker or memory buffer).
+  Future<AudioBuffer> loadFromBytes({
+    required Uint8List bytes,
+    required String sourceLabel,
+    double? clipStartSec,
+    double? clipDurationSec,
+  }) async {
+    if (bytes.isEmpty) {
+      throw const FormatException(UiStrings.errorEmptyFilePath);
+    }
+
+    if (WavCodec.isWavBytes(bytes)) {
+      return WavCodec.decodeBytes(
+        bytes,
+        sourceLabel: sourceLabel,
+        clipStartSec: clipStartSec,
+        clipDurationSec: clipDurationSec,
+      );
+    }
+
+    final String extension = _extractExtension(sourceLabel);
+    if (extension.isNotEmpty &&
+        !AudioConstants.supportedExtensions.contains(extension)) {
+      throw const FormatException(UiStrings.errorUnsupportedFormat);
+    }
+
+    final String suffix = extension.isEmpty
+        ? ''
+        : '${AudioConstants.extensionDot}$extension';
+    final String rawPath = await PlatformIo.writeTempFile(
+      bytes: bytes,
+      fileName: '${AudioConstants.downloadedAudioFilePrefix}$suffix',
+    );
+    return _decodeCompressedFileToBuffer(
+      inputPath: rawPath,
+      sourceLabel: sourceLabel,
+      clipStartSec: clipStartSec,
+      clipDurationSec: clipDurationSec,
+    );
+  }
 
   /// Loads a local audio file from [filePath] into a mono [AudioBuffer].
   Future<AudioBuffer> loadFromFile({
@@ -39,7 +76,6 @@ class AudioLoader {
       throw const FormatException(UiStrings.errorEmptyFilePath);
     }
 
-    final File file = File(trimmedPath);
     final String label = _extractFileName(trimmedPath);
     final String extension = _extractExtension(trimmedPath);
     if (extension.isNotEmpty &&
@@ -47,7 +83,7 @@ class AudioLoader {
       throw const FormatException(UiStrings.errorUnsupportedFormat);
     }
 
-    final Uint8List rawBytes = await file.readAsBytes();
+    final Uint8List rawBytes = await PlatformIo.readFileBytes(trimmedPath);
     if (WavCodec.isWavBytes(rawBytes)) {
       return WavCodec.decodeBytes(
         rawBytes,
@@ -84,8 +120,11 @@ class AudioLoader {
     }
 
     if (_isYoutubeUrl(parsedUri)) {
-      return _loadYoutubeAudio(
-        url: trimmedUrl,
+      final String rawPath =
+          await PlatformIo.downloadYoutubeAudioToTempFile(trimmedUrl);
+      return _decodeCompressedFileToBuffer(
+        inputPath: rawPath,
+        sourceLabel: trimmedUrl,
         clipStartSec: clipStartSec,
         clipDurationSec: clipDurationSec,
       );
@@ -113,9 +152,8 @@ class AudioLoader {
 
     if (response.statusCode < AudioConstants.httpStatusOk ||
         response.statusCode > AudioConstants.httpRedirectMax) {
-      throw HttpException(
+      throw FormatException(
         '${UiStrings.errorDownloadFailedPrefix}${response.statusCode}',
-        uri: uri,
       );
     }
 
@@ -140,7 +178,6 @@ class AudioLoader {
       );
     }
 
-    final Directory workDir = await _createTempSessionDir();
     final String inferredExt = _inferExtensionFromUriOrHeaders(
       uri,
       response.headers[AudioConstants.contentTypeHeader],
@@ -148,9 +185,10 @@ class AudioLoader {
     final String suffix = inferredExt.isEmpty
         ? ''
         : '${AudioConstants.extensionDot}$inferredExt';
-    final String rawPath =
-        '${workDir.path}${AudioConstants.pathSeparator}${AudioConstants.downloadedAudioFilePrefix}$suffix';
-    await File(rawPath).writeAsBytes(bytes, flush: true);
+    final String rawPath = await PlatformIo.writeTempFile(
+      bytes: bytes,
+      fileName: '${AudioConstants.downloadedAudioFilePrefix}$suffix',
+    );
 
     return _decodeCompressedFileToBuffer(
       inputPath: rawPath,
@@ -160,69 +198,20 @@ class AudioLoader {
     );
   }
 
-  Future<AudioBuffer> _loadYoutubeAudio({
-    required String url,
-    double? clipStartSec,
-    double? clipDurationSec,
-  }) async {
-    final YoutubeExplode yt = YoutubeExplode();
-    try {
-      final StreamManifest manifest =
-          await yt.videos.streamsClient.getManifest(url);
-      final Iterable<AudioOnlyStreamInfo> streams = manifest.audioOnly;
-      if (streams.isEmpty) {
-        throw const FormatException(UiStrings.errorYoutubeNoAudioStream);
-      }
-
-      final AudioOnlyStreamInfo bestStream = streams.withHighestBitrate();
-      final Directory workDir = await _createTempSessionDir();
-      final String ext = bestStream.container.name;
-      final String rawPath =
-          '${workDir.path}${AudioConstants.pathSeparator}${AudioConstants.downloadedAudioFilePrefix}${AudioConstants.extensionDot}$ext';
-      final File outFile = File(rawPath);
-      final IOSink sink = outFile.openWrite();
-      int totalBytes = 0;
-      try {
-        await for (final List<int> chunk
-            in yt.videos.streamsClient.get(bestStream)) {
-          totalBytes += chunk.length;
-          if (totalBytes > AudioConstants.maxDownloadBytes) {
-            throw const FormatException(UiStrings.errorDownloadTooLarge);
-          }
-          sink.add(chunk);
-        }
-      } finally {
-        await sink.flush();
-        await sink.close();
-      }
-
-      return await _decodeCompressedFileToBuffer(
-        inputPath: rawPath,
-        sourceLabel: url,
-        clipStartSec: clipStartSec,
-        clipDurationSec: clipDurationSec,
-      );
-    } finally {
-      yt.close();
-    }
-  }
-
   Future<AudioBuffer> _decodeCompressedFileToBuffer({
     required String inputPath,
     required String sourceLabel,
     double? clipStartSec,
     double? clipDurationSec,
   }) async {
-    final Directory workDir = await _createTempSessionDir();
-    final String decodedPath =
-        '${workDir.path}${AudioConstants.pathSeparator}${AudioConstants.decodedMonoWavFileName}';
+    final String decodedPath = await PlatformIo.allocateTempWavPath();
     await _nativeDecoder.decodeToWav(
       inputPath: inputPath,
       outputPath: decodedPath,
       startSec: clipStartSec,
       durationSec: clipDurationSec,
     );
-    final Uint8List wavBytes = await File(decodedPath).readAsBytes();
+    final Uint8List wavBytes = await PlatformIo.readFileBytes(decodedPath);
     final AudioBuffer decoded = WavCodec.decodeBytes(
       wavBytes,
       sourceLabel: sourceLabel,
@@ -235,11 +224,6 @@ class AudioLoader {
       sourceLabel: sourceLabel,
       baseOffsetSeconds: offsetSec,
     );
-  }
-
-  Future<Directory> _createTempSessionDir() async {
-    final Directory baseDir = await _tempDirProvider();
-    return baseDir.createTemp(AudioConstants.tempSessionPrefix);
   }
 
   bool _isYoutubeUrl(Uri uri) {
@@ -256,8 +240,7 @@ class AudioLoader {
   String _extractFileName(String path) {
     final int slashIdx = path.lastIndexOf(AudioConstants.pathSeparator);
     final int backslashIdx = path.lastIndexOf(AudioConstants.windowsSeparator);
-    final int splitIdx =
-        slashIdx > backslashIdx ? slashIdx : backslashIdx;
+    final int splitIdx = slashIdx > backslashIdx ? slashIdx : backslashIdx;
     if (splitIdx < 0) {
       return path;
     }

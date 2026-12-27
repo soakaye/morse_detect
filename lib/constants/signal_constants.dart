@@ -70,4 +70,18 @@ abstract final class SignalConstants {
   /// Butterworth normalized 4th-order analog prototype pole angles.
   static const double butterworthAngleStepMultiplier = 2.0;
   static const double butterworthAngleOffset = 1.0;
+
+  /// Built-in demo Morse signal synthesis constants (for preview testing).
+  static const int demoSampleRateHz = 22050;
+  static const double demoCarrierHz = 1046.5;
+  static const double demoInterferingToneHz = 2350.0;
+  static const double demoToneAmplitude = 0.78;
+  static const double demoInterferingAmplitude = 0.14;
+  static const double demoDotUnitSec = 0.065;
+  static const double demoLeadingSilenceSec = 0.75;
+  static const double demoTrailingSilenceSec = 0.75;
+  static const double demoRampSec = 0.004;
+  static const String demoMorsePattern = '... --- ... / .- .-.- -...';
+  static const String demoSpaceToken = ' ';
+  static const String demoWordSlashToken = '/';
 }

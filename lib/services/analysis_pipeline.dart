@@ -1,10 +1,5 @@
-import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:path_provider/path_provider.dart';
-
-import '../constants/audio_constants.dart';
 import '../models/analysis_config.dart';
 import '../models/analysis_result.dart';
 import '../models/audio_buffer.dart';
@@ -13,19 +8,15 @@ import 'audio/wav_codec.dart';
 import 'dsp/signal_processor.dart';
 import 'morse/morse_decoder.dart';
 import 'morse/pulse_extractor.dart';
+import 'platform_io.dart';
 
 /// End-to-end Morse signal analysis pipeline supporting background isolate
-/// execution and temporary WAV export for cross-platform audio playback.
+/// execution on native targets and in-memory execution on web preview builds.
 class AnalysisPipeline {
-  /// Creates an [AnalysisPipeline] with an optional custom temp dir provider.
-  AnalysisPipeline({Future<Directory> Function()? tempDirProvider})
-      : _tempDirProvider = tempDirProvider ?? getTemporaryDirectory;
-
-  final Future<Directory> Function() _tempDirProvider;
+  /// Creates an [AnalysisPipeline].
+  const AnalysisPipeline();
 
   /// Pure synchronous DSP + pulse extraction + Morse decoding pass.
-  ///
-  /// Safe to invoke either directly in unit tests or inside [Isolate.run].
   static AnalysisResult runSync({
     required AudioBuffer buffer,
     required AnalysisConfig config,
@@ -71,36 +62,25 @@ class AnalysisPipeline {
     );
   }
 
-  /// Runs the analysis in a background [Isolate] and persists temporary WAV
-  /// artifacts for playback and user export.
+  /// Runs the analysis via [PlatformIo.runInBackground] and persists temporary
+  /// WAV clips on native platforms.
   Future<AnalysisResult> analyze({
     required AudioBuffer buffer,
     required AnalysisConfig config,
   }) async {
-    final AnalysisResult computed = await Isolate.run<AnalysisResult>(
+    final AnalysisResult computed = await PlatformIo.runInBackground(
       () => runSync(buffer: buffer, config: config),
     );
 
-    final Directory baseTemp = await _tempDirProvider();
-    final Directory sessionDir =
-        await baseTemp.createTemp(AudioConstants.tempSessionPrefix);
-    final String surroundingPath =
-        '${sessionDir.path}${AudioConstants.pathSeparator}${AudioConstants.surroundingClipFileName}';
-    final String isolatedPath =
-        '${sessionDir.path}${AudioConstants.pathSeparator}${AudioConstants.isolatedAudioFileName}';
-
-    await File(surroundingPath).writeAsBytes(
-      computed.surroundingWavBytes,
-      flush: true,
-    );
-    await File(isolatedPath).writeAsBytes(
-      computed.isolatedWavBytes,
-      flush: true,
+    final ({String? surroundingPath, String? isolatedPath}) saved =
+        await PlatformIo.persistWavClips(
+      surroundingWavBytes: computed.surroundingWavBytes,
+      isolatedWavBytes: computed.isolatedWavBytes,
     );
 
     return computed.withAudioPaths(
-      surroundingWavPath: surroundingPath,
-      isolatedWavPath: isolatedPath,
+      surroundingWavPath: saved.surroundingPath,
+      isolatedWavPath: saved.isolatedPath,
     );
   }
 }

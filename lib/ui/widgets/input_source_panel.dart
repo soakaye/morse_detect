@@ -19,7 +19,7 @@ class InputSourcePanel extends StatelessWidget {
   const InputSourcePanel({
     super.key,
     required this.mode,
-    required this.selectedFilePath,
+    required this.selectedFileLabel,
     required this.urlController,
     required this.clipStartController,
     required this.clipDurationController,
@@ -27,13 +27,14 @@ class InputSourcePanel extends StatelessWidget {
     required this.onModeChanged,
     required this.onPickFile,
     required this.onAnalyze,
+    required this.onLoadDemoSample,
   });
 
   /// Currently active input mode.
   final InputSourceMode mode;
 
-  /// Selected local audio file path, if any.
-  final String? selectedFilePath;
+  /// Selected local audio file label or path, if any.
+  final String? selectedFileLabel;
 
   /// Controller for the remote audio/media URL field.
   final TextEditingController urlController;
@@ -55,6 +56,9 @@ class InputSourcePanel extends StatelessWidget {
 
   /// Called when the user taps the primary analyze button.
   final VoidCallback onAnalyze;
+
+  /// Called when the user loads the built-in synthetic Morse demo sample.
+  final VoidCallback onLoadDemoSample;
 
   @override
   Widget build(BuildContext context) {
@@ -167,6 +171,12 @@ class InputSourcePanel extends StatelessWidget {
                 ),
               ),
             ),
+            const SizedBox(height: AppConstants.spacingXs),
+            OutlinedButton.icon(
+              onPressed: isBusy ? null : onLoadDemoSample,
+              icon: const Icon(Icons.science_outlined, size: AppConstants.iconSizeSm),
+              label: const Text(UiStrings.loadDemoSampleButton),
+            ),
           ],
         ),
       ),
@@ -175,7 +185,7 @@ class InputSourcePanel extends StatelessWidget {
 
   Widget _buildFileSelector(ThemeData theme) {
     final bool hasFile =
-        selectedFilePath != null && selectedFilePath!.isNotEmpty;
+        selectedFileLabel != null && selectedFileLabel!.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -192,7 +202,7 @@ class InputSourcePanel extends StatelessWidget {
             borderRadius: BorderRadius.circular(AppConstants.radiusSm),
           ),
           child: Text(
-            hasFile ? selectedFilePath! : UiStrings.noFileSelectedHint,
+            hasFile ? selectedFileLabel! : UiStrings.noFileSelectedHint,
             maxLines: AppConstants.maxLinesTwo,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(

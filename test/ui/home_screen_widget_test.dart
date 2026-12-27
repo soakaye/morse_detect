@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:morse_detect/constants/math_constants.dart';
@@ -28,6 +30,12 @@ class _NoOpPlaybackService implements AudioPlaybackService {
   @override
   Future<void> playFile({
     required String filePath,
+    required PlaybackTrack track,
+  }) async {}
+
+  @override
+  Future<void> playBytes({
+    required Uint8List bytes,
     required PlaybackTrack track,
   }) async {}
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,6 +17,7 @@ import '../../models/audio_buffer.dart';
 import '../../services/analysis_pipeline.dart';
 import '../../services/audio/audio_loader.dart';
 import '../../services/audio/audio_playback_service.dart';
+import '../../services/audio/demo_morse_synthesizer.dart';
 import '../widgets/advanced_params_panel.dart';
 import '../widgets/input_source_panel.dart';
 import '../widgets/morse_result_card.dart';
@@ -93,6 +95,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   InputSourceMode _inputMode = InputSourceMode.file;
   String? _selectedFilePath;
+  String? _selectedFileLabel;
+  Uint8List? _selectedFileBytes;
   AnalysisConfig _config = const AnalysisConfig();
   AudioBuffer? _cachedBuffer;
   AnalysisResult? _result;
@@ -111,7 +115,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _ownsLoader = widget.audioLoader == null;
     _ownsPlayback = widget.playbackService == null;
     _audioLoader = widget.audioLoader ?? AudioLoader();
-    _pipeline = widget.analysisPipeline ?? AnalysisPipeline();
+    _pipeline = widget.analysisPipeline ?? const AnalysisPipeline();
     _playbackService = widget.playbackService ?? AudioPlaybackService();
     _cachedBuffer = widget.initialBuffer;
     _result = widget.initialResult;
@@ -240,7 +244,7 @@ class _HomeScreenState extends State<HomeScreen> {
       children: <Widget>[
         InputSourcePanel(
           mode: _inputMode,
-          selectedFilePath: _selectedFilePath,
+          selectedFileLabel: _selectedFileLabel ?? _selectedFilePath,
           urlController: _urlController,
           clipStartController: _clipStartController,
           clipDurationController: _clipDurationController,
@@ -253,6 +257,7 @@ class _HomeScreenState extends State<HomeScreen> {
           },
           onPickFile: _handlePickFile,
           onAnalyze: _handleAnalyzeFromSource,
+          onLoadDemoSample: _handleLoadDemoSample,
         ),
         const SizedBox(height: AppConstants.spacingSm),
         AdvancedParamsPanel(
@@ -378,12 +383,54 @@ class _HomeScreenState extends State<HomeScreen> {
     if (picked.isEmpty) {
       return;
     }
-    final String? path = picked.first.path;
-    if (path != null && mounted) {
+    final PlatformFile file = picked.first;
+    final String? nativePath = kIsWeb ? null : file.path;
+    final Uint8List? bytes =
+        (kIsWeb || nativePath == null) ? await file.readAsBytes() : null;
+    if (mounted) {
       setState(() {
-        _selectedFilePath = path;
+        _selectedFilePath = nativePath;
+        _selectedFileBytes = bytes;
+        _selectedFileLabel = file.name.isNotEmpty ? file.name : nativePath;
         _errorMessage = null;
       });
+    }
+  }
+
+  Future<void> _handleLoadDemoSample() async {
+    await _playbackService.stop();
+    setState(() {
+      _isBusy = true;
+      _errorMessage = null;
+      _selectedFileLabel = UiStrings.demoSampleSourceLabel;
+    });
+
+    try {
+      final AudioBuffer demoBuffer = DemoMorseSynthesizer.createDemoBuffer();
+      final AnalysisConfig effectiveConfig = _buildEffectiveConfig();
+      final AnalysisResult analysisResult = await _pipeline.analyze(
+        buffer: demoBuffer,
+        config: effectiveConfig,
+      );
+      if (mounted) {
+        setState(() {
+          _cachedBuffer = demoBuffer;
+          _config = effectiveConfig;
+          _result = analysisResult;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = _formatError(error);
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isBusy = false;
+        });
+      }
     }
   }
 
@@ -401,12 +448,21 @@ class _HomeScreenState extends State<HomeScreen> {
       final AudioBuffer buffer;
 
       if (_inputMode == InputSourceMode.file) {
-        final String path = _selectedFilePath ?? '';
-        buffer = await _audioLoader.loadFromFile(
-          filePath: path,
-          clipStartSec: clipStart,
-          clipDurationSec: clipDuration,
-        );
+        if (_selectedFileBytes != null) {
+          buffer = await _audioLoader.loadFromBytes(
+            bytes: _selectedFileBytes!,
+            sourceLabel: _selectedFileLabel ?? UiStrings.demoSampleSourceLabel,
+            clipStartSec: clipStart,
+            clipDurationSec: clipDuration,
+          );
+        } else {
+          final String path = _selectedFilePath ?? '';
+          buffer = await _audioLoader.loadFromFile(
+            filePath: path,
+            clipStartSec: clipStart,
+            clipDurationSec: clipDuration,
+          );
+        }
       } else {
         buffer = await _audioLoader.loadFromUrl(
           url: _urlController.text,
@@ -499,30 +555,46 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _handlePlaySurrounding() async {
-    final String? path = _result?.surroundingWavPath;
-    if (path == null) {
+    final AnalysisResult? result = _result;
+    if (result == null) {
       return;
     }
     try {
-      await _playbackService.playFile(
-        filePath: path,
-        track: PlaybackTrack.surrounding,
-      );
+      final String? path = result.surroundingWavPath;
+      if (path != null && !kIsWeb) {
+        await _playbackService.playFile(
+          filePath: path,
+          track: PlaybackTrack.surrounding,
+        );
+      } else {
+        await _playbackService.playBytes(
+          bytes: result.surroundingWavBytes,
+          track: PlaybackTrack.surrounding,
+        );
+      }
     } catch (error) {
       _showMessage('${UiStrings.errorAudioPlaybackPrefix}$error');
     }
   }
 
   Future<void> _handlePlayIsolated() async {
-    final String? path = _result?.isolatedWavPath;
-    if (path == null) {
+    final AnalysisResult? result = _result;
+    if (result == null) {
       return;
     }
     try {
-      await _playbackService.playFile(
-        filePath: path,
-        track: PlaybackTrack.isolated,
-      );
+      final String? path = result.isolatedWavPath;
+      if (path != null && !kIsWeb) {
+        await _playbackService.playFile(
+          filePath: path,
+          track: PlaybackTrack.isolated,
+        );
+      } else {
+        await _playbackService.playBytes(
+          bytes: result.isolatedWavBytes,
+          track: PlaybackTrack.isolated,
+        );
+      }
     } catch (error) {
       _showMessage('${UiStrings.errorAudioPlaybackPrefix}$error');
     }

@@ -1,0 +1,52 @@
+import 'dart:typed_data';
+
+import '../constants/ui_strings.dart';
+
+/// Web-safe fallback implementation of platform IO operations.
+Future<T> runInBackgroundImpl<T>(T Function() computation) async {
+  return computation();
+}
+
+/// Throws on web because arbitrary local paths cannot be read directly.
+Future<Uint8List> readFileBytesImpl(String filePath) async {
+  throw const FormatException(UiStrings.errorFilePathUnavailableOnWeb);
+}
+
+/// Throws on web because temporary disk files are not used in browser memory.
+Future<String> writeTempFileImpl({
+  required Uint8List bytes,
+  required String fileName,
+}) async {
+  throw const FormatException(UiStrings.errorWebRequiresWav);
+}
+
+/// Throws on web because native codec file output is unavailable.
+Future<String> allocateTempWavPathImpl() async {
+  throw const FormatException(UiStrings.errorWebRequiresWav);
+}
+
+/// Returns empty paths on web since playback uses in-memory [BytesSource].
+Future<({String? surroundingPath, String? isolatedPath})> persistWavClipsImpl({
+  required Uint8List surroundingWavBytes,
+  required Uint8List isolatedWavBytes,
+}) async {
+  return (surroundingPath: null, isolatedPath: null);
+}
+
+/// Always false on web builds.
+bool get isLinuxDesktopImpl => false;
+
+/// Unsupported on web builds.
+Future<void> runLinuxFfmpegDecodeImpl({
+  required String inputPath,
+  required String outputPath,
+  double? startSec,
+  double? durationSec,
+}) async {
+  throw const FormatException(UiStrings.errorWebRequiresWav);
+}
+
+/// Unsupported in browser preview due to CORS and filesystem constraints.
+Future<String> downloadYoutubeAudioToTempFileImpl(String url) async {
+  throw const FormatException(UiStrings.errorWebYoutubeUnsupported);
+}

@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
+
+import '../../constants/audio_constants.dart';
 
 /// Identifies which generated clip is currently loaded for playback.
 enum PlaybackTrack {
@@ -68,6 +71,19 @@ class AudioPlaybackService {
     await _player.play(DeviceFileSource(filePath));
   }
 
+  /// Plays in-memory WAV [bytes] directly (works across web and native targets).
+  Future<void> playBytes({
+    required Uint8List bytes,
+    required PlaybackTrack track,
+  }) async {
+    await _player.stop();
+    _activeTrack = track;
+    _positionSec = 0.0;
+    _isPlaying = true;
+    _stateController.add(currentSnapshot);
+    await _player.play(BytesSource(bytes, mimeType: AudioConstants.wavMimeType));
+  }
+
   /// Stops active playback and resets the playhead.
   Future<void> stop() async {
     await _player.stop();
@@ -78,8 +94,7 @@ class AudioPlaybackService {
   }
 
   void _handlePositionChanged(Duration duration) {
-    _positionSec = duration.inMicroseconds /
-        Duration.microsecondsPerSecond;
+    _positionSec = duration.inMicroseconds / Duration.microsecondsPerSecond;
     _stateController.add(currentSnapshot);
   }
 

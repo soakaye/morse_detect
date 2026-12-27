@@ -17,6 +17,8 @@ abstract final class UiStrings {
   static const String tabAudioFile = 'Audio File';
   static const String tabAudioUrl = 'Audio URL';
   static const String selectAudioFileButton = 'Choose Audio File';
+  static const String loadDemoSampleButton = 'Load Demo Sample (Wabun + Intl)';
+  static const String demoSampleSourceLabel = 'demo_morse_wabun_intl.wav';
   static const String noFileSelectedHint =
       'Select a WAV, MP3, M4A, OGG, FLAC, or WebM audio file';
   static const String urlFieldLabel = 'Audio or Media URL';
@@ -145,6 +147,12 @@ abstract final class UiStrings {
       'No compatible audio stream was found for the provided media URL.';
   static const String errorAudioPlaybackPrefix = 'Audio playback error: ';
   static const String errorAnalysisFailedPrefix = 'Analysis failed: ';
+  static const String errorWebRequiresWav =
+      'Web preview mode supports WAV audio files directly. Use a native Android, iOS, macOS, or Windows build for compressed audio codecs.';
+  static const String errorWebYoutubeUnsupported =
+      'Media platform URL streaming is available in native desktop/mobile builds. In web preview mode, use a direct WAV URL, upload a WAV file, or click Load Demo Sample.';
+  static const String errorFilePathUnavailableOnWeb =
+      'Direct file paths are unavailable in browser preview mode. Select a file via the picker instead.';
 
   /// JSON report export keys.
   static const String jsonKeySourceLabel = 'source';

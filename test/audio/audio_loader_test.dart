@@ -45,11 +45,15 @@ void main() {
         );
       });
 
-      final AudioLoader loader = AudioLoader(
-        httpClient: mockHttp,
-        tempDirProvider: () async => tempDir,
-      );
+      final AudioLoader loader = AudioLoader(httpClient: mockHttp);
       addTearDown(loader.dispose);
+
+      final AudioBuffer fromBytes = await loader.loadFromBytes(
+        bytes: wavBytes,
+        sourceLabel: TestConstants.testSourceLabel,
+      );
+      expect(fromBytes.sampleRateHz, synthetic.sampleRateHz);
+      expect(fromBytes.samples.length, synthetic.samples.length);
 
       final AudioBuffer fromFile = await loader.loadFromFile(filePath: wavPath);
       expect(fromFile.sampleRateHz, synthetic.sampleRateHz);
