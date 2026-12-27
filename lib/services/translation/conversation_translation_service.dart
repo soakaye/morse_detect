@@ -91,6 +91,47 @@ class ConversationTranslationService {
     );
   }
 
+  /// Converts mixed Kanji-Kana Japanese [text] into Katakana via romaji reading.
+  Future<TranslationResult> convertJapaneseToKatakana(String text) async {
+    final String trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      return const TranslationResult(
+        translatedText: '',
+        sourceLanguage: TranslationLanguage.japanese,
+        targetLanguage: TranslationLanguage.japanese,
+        engine: TranslationEngine.none,
+        morseReadyText: '',
+      );
+    }
+    if (!RomajiToKatakana.containsKanji(trimmed)) {
+      return TranslationResult(
+        translatedText: trimmed,
+        sourceLanguage: TranslationLanguage.japanese,
+        targetLanguage: TranslationLanguage.japanese,
+        engine: TranslationEngine.none,
+        morseReadyText: trimmed,
+        unencodableWabunChars:
+            RomajiToKatakana.findUnencodableWabunChars(trimmed),
+      );
+    }
+    final String? romaji = await _restClient.fetchJapaneseRomaji(trimmed);
+    final String candidate = (romaji != null && romaji.trim().isNotEmpty)
+        ? RomajiToKatakana.convert(romaji)
+        : trimmed;
+    return TranslationResult(
+      translatedText: trimmed,
+      sourceLanguage: TranslationLanguage.japanese,
+      targetLanguage: TranslationLanguage.japanese,
+      engine: (romaji != null && romaji.trim().isNotEmpty)
+          ? TranslationEngine.googleFree
+          : TranslationEngine.none,
+      transliteration: romaji,
+      morseReadyText: candidate,
+      unencodableWabunChars:
+          RomajiToKatakana.findUnencodableWabunChars(candidate),
+    );
+  }
+
   /// Translates a user-typed TX message from [userLanguage] into the CW
   /// [morseLanguage] and prepares it for Morse encoding.
   Future<TranslationResult> translateForTransmit({
@@ -111,26 +152,16 @@ class ConversationTranslationService {
       );
     }
 
-    // Special case: Japanese user entering Kanji in Japanese Wabun mode.
-    if (userLanguage == target &&
+    // Direct Japanese mixed Kanji-Kana input in Wabun mode (including when
+    // translation is off or user typed Japanese while another UI language is set).
+    final bool isDirectJapaneseKanji =
         morseLanguage == MorseLanguage.japanese &&
-        RomajiToKatakana.containsKanji(trimmed)) {
-      final String? romaji = await _restClient.fetchJapaneseRomaji(trimmed);
-      final String candidate = (romaji != null && romaji.trim().isNotEmpty)
-          ? RomajiToKatakana.convert(romaji)
-          : trimmed;
-      return TranslationResult(
-        translatedText: trimmed,
-        sourceLanguage: userLanguage,
-        targetLanguage: target,
-        engine: (romaji != null && romaji.trim().isNotEmpty)
-            ? TranslationEngine.googleFree
-            : TranslationEngine.none,
-        transliteration: romaji,
-        morseReadyText: candidate,
-        unencodableWabunChars:
-            RomajiToKatakana.findUnencodableWabunChars(candidate),
-      );
+            RomajiToKatakana.containsKanji(trimmed) &&
+            (!userLanguage.isEnabled ||
+                userLanguage == target ||
+                RomajiToKatakana.containsKana(trimmed));
+    if (isDirectJapaneseKanji) {
+      return convertJapaneseToKatakana(trimmed);
     }
 
     if (!userLanguage.isEnabled || userLanguage == target) {

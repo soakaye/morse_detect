@@ -149,6 +149,8 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _selectedFilePath;
   String? _selectedFileLabel;
   Uint8List? _selectedFileBytes;
+  List<DemoSampleOption> _demoOptions = DemoSampleOption.builtInOptions;
+  String _selectedDemoId = SignalConstants.demoPresetIdWabunIntl;
   AnalysisConfig _config = const AnalysisConfig();
   AudioBuffer? _cachedBuffer;
   AnalysisResult? _result;
@@ -247,6 +249,43 @@ class _HomeScreenState extends State<HomeScreen> {
 
     unawaited(_loadAbbreviations());
     unawaited(_loadTranslationSettings());
+    if (kDebugMode) {
+      unawaited(_loadDebugDemoAssets());
+    }
+  }
+
+  Future<void> _loadDebugDemoAssets() async {
+    try {
+      final AssetManifest manifest =
+          await AssetManifest.loadFromAssetBundle(rootBundle);
+      final List<String> assetPaths = manifest
+          .listAssets()
+          .where((String path) {
+            if (!path.startsWith(AudioConstants.demoAssetDirectoryPrefix)) {
+              return false;
+            }
+            final int dotIdx = path.lastIndexOf(AudioConstants.extensionDot);
+            if (dotIdx < 0 || dotIdx == path.length - MathConstants.intOne) {
+              return false;
+            }
+            final String ext =
+                path.substring(dotIdx + MathConstants.intOne).toLowerCase();
+            return AudioConstants.supportedExtensions.contains(ext);
+          })
+          .toList()
+        ..sort();
+      if (!mounted || assetPaths.isEmpty) {
+        return;
+      }
+      setState(() {
+        _demoOptions = <DemoSampleOption>[
+          ...DemoSampleOption.builtInOptions,
+          ...assetPaths.map(DemoSampleOption.fromAssetPath),
+        ];
+      });
+    } catch (_) {
+      // Keep built-in synthetic demo options if the asset manifest is unavailable.
+    }
   }
 
   Future<void> _loadAbbreviations() async {
@@ -461,6 +500,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           onCopyText: _handleCopyText,
           onShowMessage: _showMessage,
+          onConvertToKana: _translationService.convertJapaneseToKatakana,
         );
       case TransmitConstants.tabConversation:
         return ConversationTab(
@@ -529,6 +569,12 @@ class _HomeScreenState extends State<HomeScreen> {
               _conversationMessages.clear();
             });
           },
+          demoOptions:
+              kDebugMode ? _demoOptions : const <DemoSampleOption>[],
+          onReceiveDemoSample: kDebugMode
+              ? (DemoSampleOption option) =>
+                  unawaited(_handleConversationReceiveDemoSample(option))
+              : null,
         );
       case TransmitConstants.tabAbbreviations:
         return AbbreviationsTab(
@@ -649,6 +695,14 @@ class _HomeScreenState extends State<HomeScreen> {
           onPickFile: _handlePickFile,
           onAnalyze: _handleAnalyzeFromSource,
           onLoadDemoSample: _handleLoadDemoSample,
+          showDemoSelector: kDebugMode,
+          demoOptions: _demoOptions,
+          selectedDemoId: _selectedDemoId,
+          onDemoSelected: (String nextDemoId) {
+            setState(() {
+              _selectedDemoId = nextDemoId;
+            });
+          },
         ),
         const SizedBox(height: AppConstants.spacingSm),
         AdvancedParamsPanel(
@@ -862,15 +916,33 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _handleConversationReceiveDemoSample(
+    DemoSampleOption option,
+  ) async {
+    try {
+      final AudioBuffer buffer = await _loadDemoBuffer(option);
+      await _decodeIncomingConversationBuffer(
+        buffer,
+        ReceiveSource.demo,
+        languageOverride: option.preferredLanguage,
+      );
+    } catch (error) {
+      _showMessage(_formatError(error));
+    }
+  }
+
   Future<void> _decodeIncomingConversationBuffer(
     AudioBuffer buffer,
-    ReceiveSource source,
-  ) async {
+    ReceiveSource source, {
+    MorseLanguage? languageOverride,
+  }) async {
     if (buffer.samples.length < SignalConstants.minAnalysisSamples) {
       _showMessage(UiStrings.errorMicTooShort);
       return;
     }
     try {
+      final MorseLanguage effectiveLanguage =
+          languageOverride ?? _conversationLanguage;
       final AnalysisResult rxResult = await _pipeline.analyze(
         buffer: buffer,
         config: _buildEffectiveConfig(),
@@ -881,16 +953,15 @@ class _HomeScreenState extends State<HomeScreen> {
       final TranslationLanguage userLang = _translationSettings.userLanguage;
       final bool shouldTranslateRx = userLang.isEnabled &&
           userLang !=
-              TranslationLanguageX.fromMorseLanguage(_conversationLanguage);
+              TranslationLanguageX.fromMorseLanguage(effectiveLanguage);
 
       for (final MorseBlockResult block in rxResult.effectiveBlocks) {
-        final String rawDecoded =
-            _conversationLanguage == MorseLanguage.english
-                ? block.decodeResult.internationalGrouped
-                : block.decodeResult.wabunComposed;
+        final String rawDecoded = effectiveLanguage == MorseLanguage.english
+            ? block.decodeResult.internationalGrouped
+            : block.decodeResult.wabunComposed;
         final TextExpansionResult expansion = AbbreviationService.expand(
           text: rawDecoded,
-          language: _conversationLanguage,
+          language: effectiveLanguage,
           entries: _abbreviationRepo.entries,
         );
         final bool hasDecodedText = expansion.expandedSentence.isNotEmpty;
@@ -915,7 +986,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ConversationMessage(
             id: '${TransmitConstants.messageIdPrefix}$_messageCounter',
             direction: MessageDirection.received,
-            language: _conversationLanguage,
+            language: effectiveLanguage,
             timestamp: receivedAt,
             morsePattern: block.decodeResult.formattedPattern,
             rawText: rawDecoded.isEmpty
@@ -1175,7 +1246,54 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    // Case 3: Translation disabled or same language — direct transmit.
+    // Case 3: Direct Japanese mixed Kanji-Kana input when translation is off or same language.
+    if (_conversationLanguage == MorseLanguage.japanese &&
+        RomajiToKatakana.containsKanji(composerText)) {
+      setState(() {
+        _isTranslatingTx = true;
+      });
+      try {
+        final TranslationResult result =
+            await _translationService.convertJapaneseToKatakana(composerText);
+        if (!mounted) {
+          return;
+        }
+        final String readyText =
+            (result.morseReadyText ?? result.translatedText).trim();
+        if (result.hasUnencodableWabunChars) {
+          setState(() {
+            _isTranslatingTx = false;
+            _hasTxPreview = true;
+            _txPreviewSourceText = composerText;
+            _txPreviewController.text = readyText;
+            _txPreviewEngine = result.engine;
+            _txPreviewUnencodableChars = result.unencodableWabunChars;
+          });
+          return;
+        }
+        setState(() {
+          _isTranslatingTx = false;
+        });
+        await _encodeAndSendConversationMessage(
+          cwText: readyText,
+          originalInputText: composerText,
+          engine: result.engine,
+        );
+      } catch (error) {
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          _isTranslatingTx = false;
+        });
+        _showMessage(
+          '${UiStrings.translationFailedPrefix}${_formatError(error)}',
+        );
+      }
+      return;
+    }
+
+    // Case 4: Translation disabled or same language — direct transmit.
     await _encodeAndSendConversationMessage(cwText: composerText);
   }
 
@@ -1309,16 +1427,55 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  DemoSampleOption _resolveSelectedDemoOption() {
+    for (final DemoSampleOption option in _demoOptions) {
+      if (option.id == _selectedDemoId) {
+        return option;
+      }
+    }
+    return DemoSampleOption.builtInOptions.first;
+  }
+
+  Future<AudioBuffer> _loadDemoBuffer(
+    DemoSampleOption option, {
+    bool applyClipBounds = false,
+  }) async {
+    if (option.assetPath != null) {
+      final ByteData assetData = await rootBundle.load(option.assetPath!);
+      final Uint8List assetBytes = assetData.buffer.asUint8List(
+        assetData.offsetInBytes,
+        assetData.lengthInBytes,
+      );
+      final double? clipStart = applyClipBounds
+          ? _parseOptionalDouble(_clipStartController.text)
+          : null;
+      final double? clipDuration = applyClipBounds
+          ? _parseOptionalDouble(_clipDurationController.text)
+          : null;
+      return _audioLoader.loadFromBytes(
+        bytes: assetBytes,
+        sourceLabel: option.sourceLabel,
+        clipStartSec: clipStart,
+        clipDurationSec: clipDuration,
+      );
+    }
+    return DemoMorseSynthesizer.createBufferForPreset(
+      option.synthPreset ?? DemoSamplePreset.wabunAndIntlQso,
+    );
+  }
+
   Future<void> _handleLoadDemoSample() async {
     await _playbackService.stop();
+    final DemoSampleOption option = _resolveSelectedDemoOption();
     setState(() {
       _isBusy = true;
       _errorMessage = null;
-      _selectedFileLabel = UiStrings.demoSampleSourceLabel;
+      _selectedFileLabel = option.sourceLabel;
     });
 
     try {
-      final AudioBuffer demoBuffer = DemoMorseSynthesizer.createDemoBuffer();
+      final AudioBuffer demoBuffer =
+          await _loadDemoBuffer(option, applyClipBounds: true);
       final AnalysisConfig effectiveConfig = _buildEffectiveConfig();
       final AnalysisResult analysisResult = await _pipeline.analyze(
         buffer: demoBuffer,

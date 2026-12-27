@@ -23,6 +23,9 @@ enum ReceiveSource {
 
   /// Loaded from an audio file.
   audioFile,
+
+  /// Loaded from a built-in or bundled demo sample (debug builds).
+  demo,
 }
 
 /// Single message bubble displayed in the Conversation (QSO) timeline.

@@ -176,6 +176,8 @@ abstract final class MorseTables {
   /// Hiragana Unicode block bounds and offset to Katakana.
   static const int hiraganaStartCodeUnit = 0x3041;
   static const int hiraganaEndCodeUnit = 0x3096;
+  static const int katakanaStartCodeUnit = 0x30A1;
+  static const int katakanaEndCodeUnit = 0x30FA;
   static const int hiraganaToKatakanaOffset = 0x0060;
 
   /// Normalizes small katakana characters to full-size Wabun equivalents.

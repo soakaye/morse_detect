@@ -260,5 +260,37 @@ void main() {
       expect(sameRes.engine, TranslationEngine.none);
       expect(sameRes.translatedText, 'CQ CQ');
     });
+
+    test(
+        'converts mixed Kanji-Kana to Katakana in Wabun mode even when translation is off or English',
+        () async {
+      final ConversationTranslationService service =
+          ConversationTranslationService(
+        offlineBackend: _FakeOfflineBackend(isSupported: false),
+        restClient: _mockRest(
+          translatedText: '東京は晴れです',
+          romaji: 'Tōkyō wa haredesu',
+        ),
+      );
+
+      final TranslationResult offRes = await service.translateForTransmit(
+        text: '東京は晴れです',
+        userLanguage: TranslationLanguage.off,
+        morseLanguage: MorseLanguage.japanese,
+      );
+      expect(offRes.engine, TranslationEngine.googleFree);
+      expect(offRes.morseReadyText, 'トーキョー ワ ハレデス');
+      expect(offRes.hasUnencodableWabunChars, isFalse);
+
+      final TranslationResult mixedWithEnUi =
+          await service.translateForTransmit(
+        text: '東京は晴れです',
+        userLanguage: TranslationLanguage.english,
+        morseLanguage: MorseLanguage.japanese,
+      );
+      expect(mixedWithEnUi.engine, TranslationEngine.googleFree);
+      expect(mixedWithEnUi.morseReadyText, 'トーキョー ワ ハレデス');
+      expect(mixedWithEnUi.hasUnencodableWabunChars, isFalse);
+    });
   });
 }

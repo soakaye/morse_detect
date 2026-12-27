@@ -34,6 +34,16 @@ abstract final class TransmitConstants {
   static const double lampOffOpacity = 0.18;
   static const double lampBorderWidth = 2.5;
   static const double lampProgressHeight = 6.0;
+  static const double morseTimelineHeight = 22.0;
+  static const double morseDotWidthPx = 10.0;
+  static const double morsePulseBarHeightPx = 12.0;
+  static const double morseMinPulseWidthPx = 2.0;
+  static const double morsePulseGlowSigma = 3.0;
+  static const double morseUpcomingOpacity = 0.35;
+  static const double morseTrackOpacity = 0.16;
+  static const double morsePlayheadWidth = 2.0;
+  static const double morseHorizontalPaddingPx = 8.0;
+  static const double morseScrollSyncEpsilonPx = 0.5;
   static const double lampCompactGlowBlur = 12.0;
   static const double lampCompactGlowSpread = 2.0;
   static const int lampAnimationMs = 45;

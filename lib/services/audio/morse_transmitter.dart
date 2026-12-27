@@ -14,6 +14,8 @@ class TransmitVisualState {
     required this.isLampLit,
     required this.activePulseIndex,
     required this.progress,
+    this.pulses = const <TransmitPulse>[],
+    this.totalDurationSec = 0.0,
   });
 
   /// Standby state emitted when no CW transmission is active.
@@ -35,6 +37,12 @@ class TransmitVisualState {
 
   /// Normalized progress through the transmission from 0.0 to 1.0.
   final double progress;
+
+  /// Scheduled dot/dash pulse intervals for the active transmission.
+  final List<TransmitPulse> pulses;
+
+  /// Total playback duration in seconds for the active transmission.
+  final double totalDurationSec;
 }
 
 /// Coordinates CW audio playback with a synchronized visual signal lamp timer.
@@ -48,9 +56,12 @@ class MorseTransmitter {
       StreamController<TransmitVisualState>.broadcast();
 
   Timer? _lampTimer;
+  StreamSubscription<PlaybackSnapshot>? _playbackSub;
   Stopwatch? _stopwatch;
   List<TransmitPulse>? _activePulses;
   double _activeTotalDurationSec = 0.0;
+  bool _hasAudioClock = false;
+  int _sessionId = 0;
   TransmitVisualState _currentState = TransmitVisualState.idle;
 
   /// Broadcast stream of lamp/progress updates during transmission.
@@ -79,21 +90,20 @@ class MorseTransmitter {
       return;
     }
 
+    final int sessionId = _sessionId + MathConstants.intOne;
+    _sessionId = sessionId;
     _activePulses = pulses;
     _activeTotalDurationSec = totalDurationSec;
-    _stopwatch = Stopwatch()..start();
+    _hasAudioClock = false;
     _emit(
-      const TransmitVisualState(
+      TransmitVisualState(
         isTransmitting: true,
         isLampLit: false,
         activePulseIndex: MathConstants.intMinusOne,
         progress: 0.0,
+        pulses: pulses,
+        totalDurationSec: totalDurationSec,
       ),
-    );
-
-    _lampTimer = Timer.periodic(
-      const Duration(milliseconds: TransmitConstants.lampTickMs),
-      (_) => _handleTick(),
     );
 
     try {
@@ -102,60 +112,105 @@ class MorseTransmitter {
         track: PlaybackTrack.isolated,
       );
     } catch (_) {
-      await stop();
+      if (sessionId == _sessionId) {
+        await stop();
+      }
       rethrow;
     }
+
+    if (sessionId != _sessionId) {
+      return;
+    }
+
+    _playbackSub = playbackService.stream.listen((PlaybackSnapshot snapshot) {
+      if (sessionId != _sessionId) {
+        return;
+      }
+      if (snapshot.activeTrack == PlaybackTrack.none && !snapshot.isPlaying) {
+        if (_hasAudioClock) {
+          unawaited(stop());
+        }
+        return;
+      }
+      if (snapshot.activeTrack == PlaybackTrack.isolated) {
+        _hasAudioClock = true;
+        _updateFromPosition(snapshot.positionSeconds);
+      }
+    });
+
+    _stopwatch = Stopwatch()..start();
+    _lampTimer = Timer.periodic(
+      const Duration(milliseconds: TransmitConstants.lampTickMs),
+      (_) => _handleFallbackTick(),
+    );
   }
 
   /// Stops active CW transmission and turns off the visual signal lamp.
   Future<void> stop() async {
+    _sessionId += MathConstants.intOne;
+    await _playbackSub?.cancel();
+    _playbackSub = null;
     _lampTimer?.cancel();
     _lampTimer = null;
     _stopwatch?.stop();
     _stopwatch = null;
     _activePulses = null;
     _activeTotalDurationSec = 0.0;
+    _hasAudioClock = false;
     await playbackService.stop();
     _emit(TransmitVisualState.idle);
   }
 
-  void _handleTick() {
-    final List<TransmitPulse>? pulses = _activePulses;
+  void _handleFallbackTick() {
+    if (_hasAudioClock) {
+      return;
+    }
     final Stopwatch? sw = _stopwatch;
-    if (pulses == null || sw == null) {
+    if (sw == null) {
+      return;
+    }
+    final double elapsedSec =
+        sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
+    _updateFromPosition(elapsedSec);
+  }
+
+  void _updateFromPosition(double elapsedSec) {
+    final List<TransmitPulse>? pulses = _activePulses;
+    if (pulses == null) {
       return;
     }
 
-    final double elapsedSec =
-        sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
     final double total = _activeTotalDurationSec;
     if (total <= 0.0 || elapsedSec >= total) {
       unawaited(stop());
       return;
     }
 
+    final double clampedSec = elapsedSec < 0.0 ? 0.0 : elapsedSec;
     bool lit = false;
     int activeIdx = MathConstants.intMinusOne;
     for (int i = 0; i < pulses.length; i++) {
       final TransmitPulse pulse = pulses[i];
-      if (elapsedSec >= pulse.startSec && elapsedSec <= pulse.endSec) {
+      if (clampedSec >= pulse.startSec && clampedSec <= pulse.endSec) {
         lit = true;
         activeIdx = i;
         break;
       }
-      if (pulse.startSec > elapsedSec) {
+      if (pulse.startSec > clampedSec) {
         break;
       }
     }
 
     final double progress =
-        (elapsedSec / total).clamp(0.0, MathConstants.doubleOne);
+        (clampedSec / total).clamp(0.0, MathConstants.doubleOne);
     _emit(
       TransmitVisualState(
         isTransmitting: true,
         isLampLit: lit,
         activePulseIndex: activeIdx,
         progress: progress,
+        pulses: pulses,
+        totalDurationSec: total,
       ),
     );
   }
@@ -169,6 +224,8 @@ class MorseTransmitter {
 
   /// Cancels active timers and closes the state stream.
   Future<void> dispose() async {
+    await _playbackSub?.cancel();
+    _playbackSub = null;
     _lampTimer?.cancel();
     _lampTimer = null;
     _stopwatch?.stop();

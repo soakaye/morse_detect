@@ -16,7 +16,7 @@ abstract interface class NativeAudioDecoder {
 }
 
 /// Platform-backed audio decoder using OS native codecs via [MethodChannel],
-/// with an optional FFmpeg fallback on Linux desktop.
+/// with an FFmpeg fallback on Linux and macOS desktop.
 class PlatformAudioDecoder implements NativeAudioDecoder {
   /// Creates a [PlatformAudioDecoder].
   PlatformAudioDecoder({MethodChannel? channel})
@@ -33,7 +33,7 @@ class PlatformAudioDecoder implements NativeAudioDecoder {
     double? durationSec,
   }) async {
     if (PlatformIo.isLinuxDesktop) {
-      await PlatformIo.runLinuxFfmpegDecode(
+      await PlatformIo.runFfmpegDecode(
         inputPath: inputPath,
         outputPath: outputPath,
         startSec: startSec,
@@ -53,10 +53,28 @@ class PlatformAudioDecoder implements NativeAudioDecoder {
         },
       );
     } on MissingPluginException {
+      if (PlatformIo.isMacOsDesktop) {
+        await PlatformIo.runFfmpegDecode(
+          inputPath: inputPath,
+          outputPath: outputPath,
+          startSec: startSec,
+          durationSec: durationSec,
+        );
+        return;
+      }
       throw const FormatException(
         '${UiStrings.errorNativeDecodeFailedPrefix}${UiStrings.errorUnsupportedFormat}',
       );
     } on PlatformException catch (error) {
+      if (PlatformIo.isMacOsDesktop) {
+        await PlatformIo.runFfmpegDecode(
+          inputPath: inputPath,
+          outputPath: outputPath,
+          startSec: startSec,
+          durationSec: durationSec,
+        );
+        return;
+      }
       final String detail = error.message ?? error.code;
       throw FormatException(
         '${UiStrings.errorNativeDecodeFailedPrefix}$detail',

@@ -117,8 +117,11 @@ Future<({String? surroundingPath, String? isolatedPath})> persistWavClipsImpl({
 /// Always false on web builds.
 bool get isLinuxDesktopImpl => false;
 
+/// Always false on web builds.
+bool get isMacOsDesktopImpl => false;
+
 /// Unsupported on web builds.
-Future<void> runLinuxFfmpegDecodeImpl({
+Future<void> runFfmpegDecodeImpl({
   required String inputPath,
   required String outputPath,
   double? startSec,

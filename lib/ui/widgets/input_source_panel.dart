@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../constants/app_constants.dart';
 import '../../constants/ui_strings.dart';
+import '../../services/audio/demo_morse_synthesizer.dart';
 
 /// Input source mode selector (local audio file or remote audio/media URL).
 enum InputSourceMode {
@@ -28,6 +29,10 @@ class InputSourcePanel extends StatelessWidget {
     required this.onPickFile,
     required this.onAnalyze,
     required this.onLoadDemoSample,
+    this.showDemoSelector = false,
+    this.demoOptions = const <DemoSampleOption>[],
+    this.selectedDemoId,
+    this.onDemoSelected,
   });
 
   /// Currently active input mode.
@@ -57,8 +62,20 @@ class InputSourcePanel extends StatelessWidget {
   /// Called when the user taps the primary analyze button.
   final VoidCallback onAnalyze;
 
-  /// Called when the user loads the built-in synthetic Morse demo sample.
+  /// Called when the user loads the selected demo sample.
   final VoidCallback onLoadDemoSample;
+
+  /// Whether to show the debug-only demo sample selector and load button.
+  final bool showDemoSelector;
+
+  /// Available demo samples (built-in presets and discovered `assets/demo/` files).
+  final List<DemoSampleOption> demoOptions;
+
+  /// Identifier of the currently selected demo sample option.
+  final String? selectedDemoId;
+
+  /// Called when the user selects a different demo sample option.
+  final ValueChanged<String>? onDemoSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -171,12 +188,58 @@ class InputSourcePanel extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: AppConstants.spacingXs),
-            OutlinedButton.icon(
-              onPressed: isBusy ? null : onLoadDemoSample,
-              icon: const Icon(Icons.science_outlined, size: AppConstants.iconSizeSm),
-              label: const Text(UiStrings.loadDemoSampleButton),
-            ),
+            if (showDemoSelector && demoOptions.isNotEmpty) ...<Widget>[
+              const SizedBox(height: AppConstants.spacingSm),
+              InputDecorator(
+                decoration: const InputDecoration(
+                  labelText: UiStrings.demoSampleSelectorLabel,
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: AppConstants.spacingXs,
+                    vertical: AppConstants.spacingXxs,
+                  ),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    isDense: true,
+                    value: demoOptions.any(
+                      (DemoSampleOption opt) => opt.id == selectedDemoId,
+                    )
+                        ? selectedDemoId
+                        : demoOptions.first.id,
+                    items: demoOptions
+                        .map(
+                          (DemoSampleOption option) =>
+                              DropdownMenuItem<String>(
+                            value: option.id,
+                            child: Text(
+                              option.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: isBusy || onDemoSelected == null
+                        ? null
+                        : (String? nextId) {
+                            if (nextId != null) {
+                              onDemoSelected!(nextId);
+                            }
+                          },
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppConstants.spacingXs),
+              OutlinedButton.icon(
+                onPressed: isBusy ? null : onLoadDemoSample,
+                icon: const Icon(
+                  Icons.science_outlined,
+                  size: AppConstants.iconSizeSm,
+                ),
+                label: const Text(UiStrings.loadDemoSampleButton),
+              ),
+            ],
           ],
         ),
       ),

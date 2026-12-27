@@ -33,14 +33,18 @@ Future<Uint8List> readFileBytesImpl(String filePath) {
   return File(filePath).readAsBytes();
 }
 
+Future<Directory> _createTempSessionDir() async {
+  final Directory baseTemp = await getTemporaryDirectory();
+  await baseTemp.create(recursive: true);
+  return baseTemp.createTemp(AudioConstants.tempSessionPrefix);
+}
+
 /// Writes [bytes] into a new temporary session directory under [fileName].
 Future<String> writeTempFileImpl({
   required Uint8List bytes,
   required String fileName,
 }) async {
-  final Directory baseTemp = await getTemporaryDirectory();
-  final Directory sessionDir =
-      await baseTemp.createTemp(AudioConstants.tempSessionPrefix);
+  final Directory sessionDir = await _createTempSessionDir();
   final String filePath =
       '${sessionDir.path}${AudioConstants.pathSeparator}$fileName';
   await File(filePath).writeAsBytes(bytes, flush: true);
@@ -49,9 +53,7 @@ Future<String> writeTempFileImpl({
 
 /// Allocates a temporary mono WAV file path inside a session directory.
 Future<String> allocateTempWavPathImpl() async {
-  final Directory baseTemp = await getTemporaryDirectory();
-  final Directory sessionDir =
-      await baseTemp.createTemp(AudioConstants.tempSessionPrefix);
+  final Directory sessionDir = await _createTempSessionDir();
   return '${sessionDir.path}${AudioConstants.pathSeparator}${AudioConstants.decodedMonoWavFileName}';
 }
 
@@ -60,9 +62,7 @@ Future<({String? surroundingPath, String? isolatedPath})> persistWavClipsImpl({
   required Uint8List surroundingWavBytes,
   required Uint8List isolatedWavBytes,
 }) async {
-  final Directory baseTemp = await getTemporaryDirectory();
-  final Directory sessionDir =
-      await baseTemp.createTemp(AudioConstants.tempSessionPrefix);
+  final Directory sessionDir = await _createTempSessionDir();
   final String surroundingPath =
       '${sessionDir.path}${AudioConstants.pathSeparator}${AudioConstants.surroundingClipFileName}';
   final String isolatedPath =
@@ -75,8 +75,29 @@ Future<({String? surroundingPath, String? isolatedPath})> persistWavClipsImpl({
 /// Returns true when running on Linux desktop.
 bool get isLinuxDesktopImpl => Platform.isLinux;
 
-/// Invokes FFmpeg CLI on Linux desktop to decode compressed audio to mono WAV.
-Future<void> runLinuxFfmpegDecodeImpl({
+/// Returns true when running on macOS desktop.
+bool get isMacOsDesktopImpl => Platform.isMacOS;
+
+Future<ProcessResult> _runFfmpegProcess(List<String> arguments) async {
+  try {
+    return await Process.run(AudioConstants.ffmpegExecutable, arguments);
+  } on ProcessException {
+    for (final String candidate in AudioConstants.ffmpegFallbackPaths) {
+      if (!await File(candidate).exists()) {
+        continue;
+      }
+      try {
+        return await Process.run(candidate, arguments);
+      } on ProcessException {
+        continue;
+      }
+    }
+    throw const FormatException(UiStrings.errorFfmpegNotFound);
+  }
+}
+
+/// Invokes FFmpeg CLI on desktop platforms to decode compressed audio to mono WAV.
+Future<void> runFfmpegDecodeImpl({
   required String inputPath,
   required String outputPath,
   double? startSec,
@@ -103,19 +124,12 @@ Future<void> runLinuxFfmpegDecodeImpl({
     outputPath,
   ]);
 
-  try {
-    final ProcessResult result = await Process.run(
-      AudioConstants.ffmpegExecutable,
-      arguments,
+  final ProcessResult result = await _runFfmpegProcess(arguments);
+  if (result.exitCode != AudioConstants.processSuccessExitCode) {
+    final String stderrText = result.stderr.toString().trim();
+    throw FormatException(
+      '${UiStrings.errorNativeDecodeFailedPrefix}$stderrText',
     );
-    if (result.exitCode != AudioConstants.processSuccessExitCode) {
-      final String stderrText = result.stderr.toString().trim();
-      throw FormatException(
-        '${UiStrings.errorNativeDecodeFailedPrefix}$stderrText',
-      );
-    }
-  } on ProcessException {
-    throw const FormatException(UiStrings.errorFfmpegNotFound);
   }
 }
 
@@ -131,9 +145,7 @@ Future<String> downloadYoutubeAudioToTempFileImpl(String url) async {
     }
 
     final AudioOnlyStreamInfo bestStream = streams.withHighestBitrate();
-    final Directory baseTemp = await getTemporaryDirectory();
-    final Directory workDir =
-        await baseTemp.createTemp(AudioConstants.tempSessionPrefix);
+    final Directory workDir = await _createTempSessionDir();
     final String ext = bestStream.container.name;
     final String rawPath =
         '${workDir.path}${AudioConstants.pathSeparator}${AudioConstants.downloadedAudioFilePrefix}${AudioConstants.extensionDot}$ext';

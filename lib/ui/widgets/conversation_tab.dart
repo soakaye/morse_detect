@@ -12,6 +12,7 @@ import '../../models/conversation_message.dart';
 import '../../models/morse_language.dart';
 import '../../models/translation_language.dart';
 import '../../models/translation_models.dart';
+import '../../services/audio/demo_morse_synthesizer.dart';
 import '../../services/audio/morse_transmitter.dart';
 import 'signal_lamp_widget.dart';
 
@@ -56,6 +57,8 @@ class ConversationTab extends StatelessWidget {
     required this.onReplayMessage,
     required this.onInspectWaveform,
     required this.onClearHistory,
+    this.demoOptions = const <DemoSampleOption>[],
+    this.onReceiveDemoSample,
   });
 
   /// Ordered QSO message history.
@@ -159,6 +162,12 @@ class ConversationTab extends StatelessWidget {
 
   /// Clears all messages in the conversation timeline.
   final VoidCallback onClearHistory;
+
+  /// Sample RX messages available for testing in debug builds.
+  final List<DemoSampleOption> demoOptions;
+
+  /// Called when the user selects a sample RX message to decode and append.
+  final ValueChanged<DemoSampleOption>? onReceiveDemoSample;
 
   bool get _isTranslationPairActive =>
       userLanguage.isEnabled &&
@@ -378,10 +387,7 @@ class ConversationTab extends StatelessWidget {
                 SignalLampWidget(visualState: visualState, compact: true),
                 const SizedBox(width: AppConstants.spacingXs),
                 Expanded(
-                  child: LinearProgressIndicator(
-                    value: visualState.progress,
-                    minHeight: TransmitConstants.lampProgressHeight,
-                  ),
+                  child: MorseSignalProgressBar(visualState: visualState),
                 ),
                 const SizedBox(width: AppConstants.spacingXs),
                 TextButton(
@@ -535,8 +541,11 @@ class ConversationTab extends StatelessWidget {
   }
 
   Widget _buildComposer(ThemeData theme) {
-    final bool showTranslateButton =
-        _isTranslationPairActive || language == MorseLanguage.japanese;
+    final bool needsTranslationPreview =
+        _isTranslationPairActive && !autoSendTranslatedTx && !hasTxPreview;
+    final bool showConvertKanaButton = language == MorseLanguage.japanese &&
+        !_isTranslationPairActive &&
+        !hasTxPreview;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(AppConstants.spacingSm),
@@ -568,7 +577,35 @@ class ConversationTab extends StatelessWidget {
                   ),
                   label: const Text(UiStrings.fileRxButton),
                 ),
-                if (showTranslateButton)
+                if (demoOptions.isNotEmpty && onReceiveDemoSample != null)
+                  PopupMenuButton<DemoSampleOption>(
+                    enabled: !isRecording,
+                    tooltip: UiStrings.sampleRxTooltip,
+                    onSelected: onReceiveDemoSample,
+                    itemBuilder: (BuildContext context) => demoOptions
+                        .map(
+                          (DemoSampleOption option) =>
+                              PopupMenuItem<DemoSampleOption>(
+                            value: option,
+                            child: Text(
+                              option.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(growable: false),
+                    child: IgnorePointer(
+                      child: OutlinedButton.icon(
+                        onPressed: isRecording ? null : () {},
+                        icon: const Icon(
+                          Icons.science_outlined,
+                          size: AppConstants.iconSizeSm,
+                        ),
+                        label: const Text(UiStrings.sampleRxButton),
+                      ),
+                    ),
+                  ),
+                if (showConvertKanaButton)
                   FilledButton.tonalIcon(
                     onPressed: isTranslatingTx ? null : onTranslateTxPreview,
                     icon: isTranslatingTx
@@ -586,8 +623,8 @@ class ConversationTab extends StatelessWidget {
                           ),
                     label: Text(
                       isTranslatingTx
-                          ? UiStrings.translatingStatus
-                          : UiStrings.translateButton,
+                          ? UiStrings.convertingToKanaStatus
+                          : UiStrings.convertToKanaButton,
                     ),
                   ),
               ],
@@ -601,7 +638,18 @@ class ConversationTab extends StatelessWidget {
                     controller: composerController,
                     maxLines: TransmitConstants.chatComposerMaxLinesInt,
                     minLines: MathConstants.intOne,
-                    onSubmitted: (_) => onSendMessage(),
+                    onSubmitted: (_) {
+                      if (composerController.value.isComposingRangeValid ||
+                          visualState.isTransmitting ||
+                          isTranslatingTx) {
+                        return;
+                      }
+                      if (needsTranslationPreview) {
+                        onTranslateTxPreview();
+                      } else {
+                        onSendMessage();
+                      }
+                    },
                     decoration: const InputDecoration(
                       hintText: UiStrings.conversationComposerHint,
                     ),
@@ -611,15 +659,39 @@ class ConversationTab extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: visualState.isTransmitting
                       ? onStopTransmit
-                      : (isTranslatingTx ? null : onSendMessage),
-                  icon: Icon(
-                    visualState.isTransmitting ? Icons.stop : Icons.send,
-                    size: AppConstants.iconSizeSm,
-                  ),
+                      : (isTranslatingTx
+                          ? null
+                          : (needsTranslationPreview
+                              ? onTranslateTxPreview
+                              : onSendMessage)),
+                  icon: visualState.isTransmitting
+                      ? const Icon(
+                          Icons.stop,
+                          size: AppConstants.iconSizeSm,
+                        )
+                      : (isTranslatingTx
+                          ? const SizedBox(
+                              width: TranslationConstants.inlineSpinnerSize,
+                              height: TranslationConstants.inlineSpinnerSize,
+                              child: CircularProgressIndicator(
+                                strokeWidth: TranslationConstants
+                                    .inlineSpinnerStrokeWidth,
+                              ),
+                            )
+                          : Icon(
+                              needsTranslationPreview
+                                  ? Icons.translate
+                                  : Icons.send,
+                              size: AppConstants.iconSizeSm,
+                            )),
                   label: Text(
                     visualState.isTransmitting
                         ? UiStrings.stopTransmitButton
-                        : UiStrings.sendTransmitButton,
+                        : (isTranslatingTx
+                            ? UiStrings.translatingStatus
+                            : (needsTranslationPreview
+                                ? UiStrings.translateButton
+                                : UiStrings.sendTransmitButton)),
                   ),
                 ),
               ],
@@ -654,9 +726,11 @@ class _MessageBubble extends StatelessWidget {
 
     final String sourceBadge = isSent
         ? UiStrings.sourceBadgeTx
-        : (message.source == ReceiveSource.microphone
-            ? UiStrings.sourceBadgeMic
-            : UiStrings.sourceBadgeFile);
+        : switch (message.source) {
+            ReceiveSource.microphone => UiStrings.sourceBadgeMic,
+            ReceiveSource.demo => UiStrings.sourceBadgeDemo,
+            ReceiveSource.audioFile || null => UiStrings.sourceBadgeFile,
+          };
     final String timeStr =
         '${message.timestamp.hour.toString().padLeft(TransmitConstants.hourMinutePadWidth, TransmitConstants.padZeroChar)}${TransmitConstants.timeColon}${message.timestamp.minute.toString().padLeft(TransmitConstants.hourMinutePadWidth, TransmitConstants.padZeroChar)}';
     final String engineLabel = message.translationEngine?.displayLabel ?? '';

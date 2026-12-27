@@ -122,6 +122,20 @@ abstract final class RomajiToKatakana {
     return false;
   }
 
+  /// Returns true if [text] contains any Hiragana or Katakana code points.
+  static bool containsKana(String text) {
+    for (int i = 0; i < text.length; i++) {
+      final int code = text.codeUnitAt(i);
+      if ((code >= MorseTables.hiraganaStartCodeUnit &&
+              code <= MorseTables.hiraganaEndCodeUnit) ||
+          (code >= MorseTables.katakanaStartCodeUnit &&
+              code <= MorseTables.katakanaEndCodeUnit)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Returns unique characters in [text] that cannot be encoded in Wabun Morse.
   static List<String> findUnencodableWabunChars(String text) {
     final String trimmed = text.trim();

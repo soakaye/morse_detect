@@ -120,6 +120,10 @@ abstract final class SignalConstants {
       '.-... -... / --. -- / ..-.. .. ..- ---. ..';
   static const String demoSpaceToken = ' ';
   static const String demoWordSlashToken = '/';
+  static const String demoPresetIdWabunIntl = 'synth_wabun_intl';
+  static const String demoPresetIdIntl = 'synth_intl';
+  static const String demoPresetIdWabun = 'synth_wabun';
+  static const String demoPresetIdSos = 'synth_sos';
 
   /// Multi-block automatic 2D STFT constant-pitch region extraction parameters.
   static const double defaultBlockMinGapSec = 1.8;

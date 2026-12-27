@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,14 +8,17 @@ import '../../constants/chart_constants.dart';
 import '../../constants/math_constants.dart';
 import '../../constants/morse_tables.dart';
 import '../../constants/transmit_constants.dart';
+import '../../constants/translation_constants.dart';
 import '../../constants/ui_strings.dart';
 import '../../models/abbreviation_entry.dart';
 import '../../models/abbreviation_transform_result.dart';
 import '../../models/encoded_morse_sequence.dart';
 import '../../models/morse_language.dart';
+import '../../models/translation_models.dart';
 import '../../services/audio/morse_transmitter.dart';
 import '../../services/morse/abbreviation_service.dart';
 import '../../services/morse/morse_encoder.dart';
+import '../../services/translation/romaji_to_katakana.dart';
 import 'signal_lamp_widget.dart';
 
 /// Transmit tab for converting English or Japanese text (with optional CW
@@ -30,6 +34,7 @@ class TransmitTab extends StatefulWidget {
     required this.onExportWav,
     required this.onCopyText,
     required this.onShowMessage,
+    this.onConvertToKana,
   });
 
   /// Active abbreviation definitions used for auto-compression.
@@ -53,6 +58,9 @@ class TransmitTab extends StatefulWidget {
   /// Invoked to display transient notification messages.
   final ValueChanged<String> onShowMessage;
 
+  /// Optional converter transforming mixed Kanji-Kana Japanese text to Katakana.
+  final Future<TranslationResult> Function(String text)? onConvertToKana;
+
   @override
   State<TransmitTab> createState() => _TransmitTabState();
 }
@@ -61,6 +69,9 @@ class _TransmitTabState extends State<TransmitTab> {
   final TextEditingController _inputController = TextEditingController();
   MorseLanguage _language = MorseLanguage.english;
   bool _autoAbbreviate = true;
+  bool _isConvertingKana = false;
+  String? _convertedKanaText;
+  String _convertedKanaSource = '';
   double _carrierHz = TransmitConstants.defaultTxFreqHz;
   double _wpm = TransmitConstants.defaultTxWpm;
 
@@ -74,15 +85,20 @@ class _TransmitTabState extends State<TransmitTab> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final String rawText = _inputController.text;
+    final String effectiveSourceText = (_language == MorseLanguage.japanese &&
+            _convertedKanaText != null &&
+            _convertedKanaSource == rawText.trim())
+        ? _convertedKanaText!
+        : rawText;
     final TextCompressionResult compression = _autoAbbreviate
         ? AbbreviationService.compress(
-            text: rawText,
+            text: effectiveSourceText,
             language: _language,
             entries: widget.abbreviations,
           )
         : TextCompressionResult(
-            originalText: rawText,
-            compressedText: rawText,
+            originalText: effectiveSourceText,
+            compressedText: effectiveSourceText,
             appliedMatches: const <AbbreviationMatch>[],
           );
 
@@ -208,7 +224,14 @@ class _TransmitTabState extends State<TransmitTab> {
               controller: _inputController,
               minLines: TransmitConstants.transmitInputMinLines,
               maxLines: TransmitConstants.transmitInputMaxLines,
-              onChanged: (_) => setState(() {}),
+              onChanged: (String value) {
+                setState(() {
+                  if (value.trim() != _convertedKanaSource) {
+                    _convertedKanaText = null;
+                    _convertedKanaSource = '';
+                  }
+                });
+              },
               decoration: InputDecoration(
                 labelText: UiStrings.transmitInputLabel,
                 hintText: _language == MorseLanguage.english
@@ -216,6 +239,37 @@ class _TransmitTabState extends State<TransmitTab> {
                     : UiStrings.transmitInputHintJapanese,
               ),
             ),
+            if (_language == MorseLanguage.japanese &&
+                widget.onConvertToKana != null &&
+                RomajiToKatakana.containsKanji(_inputController.text)) ...<Widget>[
+              const SizedBox(height: AppConstants.spacingXs),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonalIcon(
+                  onPressed: _isConvertingKana
+                      ? null
+                      : () => unawaited(_convertKanjiToKana()),
+                  icon: _isConvertingKana
+                      ? const SizedBox(
+                          width: TranslationConstants.inlineSpinnerSize,
+                          height: TranslationConstants.inlineSpinnerSize,
+                          child: CircularProgressIndicator(
+                            strokeWidth:
+                                TranslationConstants.inlineSpinnerStrokeWidth,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.translate,
+                          size: AppConstants.iconSizeSm,
+                        ),
+                  label: Text(
+                    _isConvertingKana
+                        ? UiStrings.convertingToKanaStatus
+                        : UiStrings.convertToKanaButton,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: AppConstants.spacingMd),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -269,7 +323,9 @@ class _TransmitTabState extends State<TransmitTab> {
                 FilledButton.icon(
                   onPressed: widget.visualState.isTransmitting
                       ? widget.onStopTransmit
-                      : () => _handleTransmitTap(encoded),
+                      : (_isConvertingKana
+                          ? null
+                          : () => unawaited(_handleTransmitTap(encoded))),
                   icon: Icon(
                     widget.visualState.isTransmitting
                         ? Icons.stop
@@ -419,11 +475,85 @@ class _TransmitTabState extends State<TransmitTab> {
     );
   }
 
-  void _handleTransmitTap(EncodedMorseSequence encoded) {
-    if (_inputController.text.trim().isEmpty) {
+  Future<String?> _convertKanjiToKana() async {
+    final Future<TranslationResult> Function(String text)? converter =
+        widget.onConvertToKana;
+    final String trimmed = _inputController.text.trim();
+    if (converter == null || trimmed.isEmpty) {
+      return null;
+    }
+    setState(() {
+      _isConvertingKana = true;
+    });
+    try {
+      final TranslationResult result = await converter(trimmed);
+      final String candidate = (result.morseReadyText ?? result.translatedText).trim();
+      if (!mounted) {
+        return null;
+      }
+      setState(() {
+        _isConvertingKana = false;
+        _convertedKanaText = candidate;
+        _convertedKanaSource = trimmed;
+      });
+      if (result.hasUnencodableWabunChars) {
+        widget.onShowMessage(
+          '${UiStrings.wabunKanjiWarningPrefix}${result.unencodableWabunChars.join(TranslationConstants.listSeparatorCommaSpace)}',
+        );
+        return null;
+      }
+      return candidate;
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _isConvertingKana = false;
+        });
+        widget.onShowMessage('${UiStrings.translationFailedPrefix}$error');
+      }
+      return null;
+    }
+  }
+
+  Future<void> _handleTransmitTap(EncodedMorseSequence encoded) async {
+    final String trimmed = _inputController.text.trim();
+    if (trimmed.isEmpty) {
       widget.onShowMessage(UiStrings.errorEmptyTransmitText);
       return;
     }
+
+    if (_language == MorseLanguage.japanese &&
+        widget.onConvertToKana != null &&
+        RomajiToKatakana.containsKanji(trimmed) &&
+        (_convertedKanaText == null || _convertedKanaSource != trimmed)) {
+      final String? converted = await _convertKanjiToKana();
+      if (converted == null || !mounted) {
+        return;
+      }
+      final TextCompressionResult compression = _autoAbbreviate
+          ? AbbreviationService.compress(
+              text: converted,
+              language: _language,
+              entries: widget.abbreviations,
+            )
+          : TextCompressionResult(
+              originalText: converted,
+              compressedText: converted,
+              appliedMatches: const <AbbreviationMatch>[],
+            );
+      final EncodedMorseSequence convertedEncoded = MorseEncoder.encode(
+        text: compression.compressedText,
+        language: _language,
+        carrierHz: _carrierHz,
+        wpm: _wpm,
+      );
+      if (!convertedEncoded.hasPulses) {
+        widget.onShowMessage(UiStrings.errorNoEncodableSymbols);
+        return;
+      }
+      widget.onTransmit(convertedEncoded);
+      return;
+    }
+
     if (!encoded.hasPulses) {
       widget.onShowMessage(UiStrings.errorNoEncodableSymbols);
       return;

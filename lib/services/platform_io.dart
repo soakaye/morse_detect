@@ -62,14 +62,17 @@ abstract final class PlatformIo {
   /// Returns true when running on Linux desktop.
   static bool get isLinuxDesktop => impl.isLinuxDesktopImpl;
 
-  /// Runs FFmpeg CLI on Linux desktop to convert compressed audio to mono WAV.
-  static Future<void> runLinuxFfmpegDecode({
+  /// Returns true when running on macOS desktop.
+  static bool get isMacOsDesktop => impl.isMacOsDesktopImpl;
+
+  /// Runs FFmpeg CLI on desktop platforms to convert compressed audio to mono WAV.
+  static Future<void> runFfmpegDecode({
     required String inputPath,
     required String outputPath,
     double? startSec,
     double? durationSec,
   }) =>
-      impl.runLinuxFfmpegDecodeImpl(
+      impl.runFfmpegDecodeImpl(
         inputPath: inputPath,
         outputPath: outputPath,
         startSec: startSec,

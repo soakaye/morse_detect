@@ -17,8 +17,18 @@ abstract final class UiStrings {
   static const String tabAudioFile = 'Audio File';
   static const String tabAudioUrl = 'Audio URL';
   static const String selectAudioFileButton = 'Choose Audio File';
-  static const String loadDemoSampleButton = 'Load Demo Sample (Wabun + Intl)';
+  static const String demoSampleSelectorLabel = 'Demo Sample (Debug)';
+  static const String loadDemoSampleButton = 'Load Demo Sample';
+  static const String demoSampleLabelWabunIntl =
+      'Wabun + Intl QSO (2-block, interference)';
+  static const String demoSampleLabelIntl = 'International Morse (Clean)';
+  static const String demoSampleLabelWabun = 'Japanese Wabun Morse (Clean)';
+  static const String demoSampleLabelSos = 'SOS Pattern (Interference)';
+  static const String demoSampleAssetBadgePrefix = 'Asset: ';
   static const String demoSampleSourceLabel = 'demo_morse_wabun_intl.wav';
+  static const String demoSampleSourceLabelIntl = 'demo_morse_intl.wav';
+  static const String demoSampleSourceLabelWabun = 'demo_morse_wabun.wav';
+  static const String demoSampleSourceLabelSos = 'demo_morse_sos.wav';
   static const String noFileSelectedHint =
       'Select a WAV, MP3, M4A, OGG, FLAC, or WebM audio file';
   static const String urlFieldLabel = 'Audio or Media URL';
@@ -148,7 +158,7 @@ abstract final class UiStrings {
   static const String errorNativeDecodeFailedPrefix =
       'Unable to decode compressed audio format on this platform: ';
   static const String errorFfmpegNotFound =
-      'FFmpeg was not found on PATH to decode compressed audio on Linux. Install ffmpeg or provide a WAV file.';
+      'FFmpeg was not found to decode this compressed audio format. Install ffmpeg or provide a WAV file.';
   static const String errorYoutubeNoAudioStream =
       'No compatible audio stream was found for the provided media URL.';
   static const String errorAudioPlaybackPrefix = 'Audio playback error: ';
@@ -212,7 +222,9 @@ abstract final class UiStrings {
   static const String transmitInputHintEnglish =
       'Enter English text (e.g., Thank you, location is Tokyo, best regards)';
   static const String transmitInputHintJapanese =
-      'Enter Japanese hiragana or katakana (e.g., ohayou yoroshiku in kana)';
+      'Enter Japanese kanji, hiragana, or katakana';
+  static const String convertToKanaButton = 'Convert to Kana';
+  static const String convertingToKanaStatus = 'Converting...';
   static const String convertedCwTextLabel = 'Encoded CW Text';
   static const String morsePreviewLabel = 'Morse Pattern Preview';
   static const String transmitFreqLabel = 'Carrier Frequency';
@@ -239,10 +251,14 @@ abstract final class UiStrings {
   static const String micStartButton = 'Mic RX';
   static const String micStopButton = 'Stop & Decode';
   static const String fileRxButton = 'File RX';
+  static const String sampleRxButton = 'Sample RX';
+  static const String sampleRxTooltip =
+      'Receive a sample Morse message for testing';
   static const String sendTransmitButton = 'Send TX';
   static const String conversationComposerHint = 'Type message to send...';
   static const String sourceBadgeMic = 'RX Mic';
   static const String sourceBadgeFile = 'RX File';
+  static const String sourceBadgeDemo = 'RX Sample';
   static const String sourceBadgeTx = 'TX';
   static const String replayAudioTooltip = 'Replay audio';
   static const String inspectWaveformButton = 'Inspect Waveform';

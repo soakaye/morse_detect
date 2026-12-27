@@ -101,6 +101,7 @@ abstract final class AudioConstants {
 
   /// Temporary workspace directory and artifact file names.
   static const String tempSessionPrefix = 'morse_detect_session_';
+  static const String demoAssetDirectoryPrefix = 'assets/demo/';
   static const String downloadedAudioFilePrefix = 'downloaded_audio';
   static const String decodedMonoWavFileName = 'decoded_mono.wav';
   static const String surroundingClipFileName = 'morse_surrounding.wav';
@@ -115,8 +116,12 @@ abstract final class AudioConstants {
   static const String pathSeparator = '/';
   static const String windowsSeparator = r'\';
 
-  /// External CLI decoder fallback constants (Linux desktop).
+  /// External CLI decoder fallback constants (desktop).
   static const String ffmpegExecutable = 'ffmpeg';
+  static const List<String> ffmpegFallbackPaths = <String>[
+    '/opt/homebrew/bin/ffmpeg',
+    '/usr/local/bin/ffmpeg',
+  ];
   static const String ffmpegOverwriteFlag = '-y';
   static const String ffmpegInputFlag = '-i';
   static const String ffmpegStartFlag = '-ss';
