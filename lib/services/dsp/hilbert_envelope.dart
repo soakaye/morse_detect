@@ -2,10 +2,11 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../constants/math_constants.dart';
+import '../../constants/signal_constants.dart';
 import 'fft_engine.dart';
 
-/// Computes the analytic signal envelope via FFT Hilbert transform and
-/// centered moving-average smoothing.
+/// Computes the analytic signal envelope via FFT Hilbert transform or O(N)
+/// quadrature demodulation, with centered moving-average smoothing.
 abstract final class HilbertEnvelope {
   /// Computes the instantaneous amplitude envelope of [signal] using the
   /// exact frequency-domain Hilbert transform.
@@ -42,6 +43,64 @@ abstract final class HilbertEnvelope {
       final double re = real[i];
       final double im = imag[i];
       envelope[i] = math.sqrt(re * re + im * im);
+    }
+    return envelope;
+  }
+
+  /// Computes a smoothed bandpass amplitude envelope in O(N) time and memory
+  /// using complex quadrature (I/Q) demodulation around [centerFreqHz] instead
+  /// of a full-length FFT Hilbert transform.
+  static Float64List computeQuadratureEnvelope({
+    required Float64List signal,
+    required int sampleRateHz,
+    required double centerFreqHz,
+    required int smoothSamples,
+  }) {
+    final int n = signal.length;
+    if (n == 0 || sampleRateHz <= 0) {
+      return Float64List(0);
+    }
+
+    final double omega = MathConstants.twoPi * centerFreqHz / sampleRateHz;
+    final double stepCos = math.cos(omega);
+    final double stepSin = math.sin(omega);
+
+    final Float64List iMix = Float64List(n);
+    final Float64List qMix = Float64List(n);
+    double cosVal = MathConstants.doubleOne;
+    double sinVal = 0.0;
+
+    for (int i = 0; i < n; i++) {
+      if (i > 0 && (i & SignalConstants.phasorRenormMask) == 0) {
+        final double invMag = MathConstants.doubleOne /
+            (math.sqrt(cosVal * cosVal + sinVal * sinVal) +
+                MathConstants.normEpsilon);
+        cosVal *= invMag;
+        sinVal *= invMag;
+      }
+      final double x = signal[i];
+      iMix[i] = x * cosVal;
+      qMix[i] = -x * sinVal;
+      final double nextCos = cosVal * stepCos - sinVal * stepSin;
+      sinVal = sinVal * stepCos + cosVal * stepSin;
+      cosVal = nextCos;
+    }
+
+    final int cycleSamples = centerFreqHz > MathConstants.normEpsilon
+        ? (sampleRateHz / centerFreqHz).round()
+        : MathConstants.intOne;
+    final int effectiveWin = math.max(
+      MathConstants.intOne,
+      math.max(smoothSamples, cycleSamples),
+    );
+    final Float64List iLp = smoothMovingAverage(iMix, effectiveWin);
+    final Float64List qLp = smoothMovingAverage(qMix, effectiveWin);
+
+    final Float64List envelope = Float64List(n);
+    for (int i = 0; i < n; i++) {
+      final double re = iLp[i];
+      final double im = qLp[i];
+      envelope[i] = MathConstants.doubleTwo * math.sqrt(re * re + im * im);
     }
     return envelope;
   }

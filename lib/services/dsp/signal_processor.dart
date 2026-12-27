@@ -74,9 +74,41 @@ abstract final class SignalProcessor {
       throw const FormatException(UiStrings.errorAudioTooShort);
     }
 
-    final int fftSize = FftEngine.nextPowerOfTwo(samples.length);
-    final Float64List magnitudes =
-        FftEngine.realMagnitudeSpectrum(samples, fftSize);
+    final int fftSize;
+    final Float64List magnitudes;
+    if (samples.length <= SignalConstants.carrierFftMaxSize) {
+      fftSize = FftEngine.nextPowerOfTwo(samples.length);
+      magnitudes = FftEngine.realMagnitudeSpectrum(samples, fftSize);
+    } else {
+      fftSize = SignalConstants.carrierFftMaxSize;
+      final int binCount =
+          (fftSize ~/ MathConstants.intTwo) + MathConstants.intOne;
+      magnitudes = Float64List(binCount);
+      final Float64List hann = FftEngine.hannWindow(fftSize);
+      final Float64List realBuf = Float64List(fftSize);
+      final Float64List imagBuf = Float64List(fftSize);
+      final int maxStart = samples.length - fftSize;
+      const int segCount = SignalConstants.carrierWelchMaxSegments;
+      for (int seg = 0; seg < segCount; seg++) {
+        final int offset = segCount > MathConstants.intOne
+            ? (seg * maxStart) ~/ (segCount - MathConstants.intOne)
+            : 0;
+        for (int i = 0; i < fftSize; i++) {
+          realBuf[i] = samples[offset + i] * hann[i];
+          imagBuf[i] = 0.0;
+        }
+        FftEngine.transformInPlace(realBuf, imagBuf);
+        for (int bin = 0; bin < binCount; bin++) {
+          final double re = realBuf[bin];
+          final double im = imagBuf[bin];
+          magnitudes[bin] += math.sqrt(re * re + im * im);
+        }
+      }
+      const double invSegs = MathConstants.doubleOne / segCount;
+      for (int bin = 0; bin < binCount; bin++) {
+        magnitudes[bin] *= invSegs;
+      }
+    }
     final double freqStep = sampleRateHz / fftSize;
 
     final int minBin = math.max(
@@ -212,6 +244,15 @@ abstract final class SignalProcessor {
       windowEndSample = safeEnd;
     }
 
+    Float64List? precomputedEnvelope;
+    if (windowStartSample >= scanStart && windowEndSample <= scanEnd) {
+      precomputedEnvelope = _slice(
+        scanEnvelope,
+        windowStartSample - scanStart,
+        windowEndSample - scanStart,
+      );
+    }
+
     return _buildProcessedSegment(
       buffer: buffer,
       config: config,
@@ -221,6 +262,7 @@ abstract final class SignalProcessor {
       signalStartSec:
           buffer.baseOffsetSeconds + refinedStart / sampleRateHz,
       signalEndSec: buffer.baseOffsetSeconds + refinedEnd / sampleRateHz,
+      precomputedEnvelope: precomputedEnvelope,
     );
   }
 
@@ -241,6 +283,7 @@ abstract final class SignalProcessor {
     double carrierHz;
     double signalStartSec;
     double signalEndSec;
+    Float64List? fullEnvelope;
 
     if (!config.autoDetectWindow &&
         (config.windowStartSec != null || config.windowEndSec != null)) {
@@ -273,7 +316,7 @@ abstract final class SignalProcessor {
             maxHz: config.maxCarrierHz,
           );
 
-      final Float64List fullEnvelope = _extractSmoothedEnvelope(
+      fullEnvelope = _extractSmoothedEnvelope(
         samples: allSamples,
         sampleRateHz: sampleRateHz,
         carrierHz: carrierHz,
@@ -301,6 +344,27 @@ abstract final class SignalProcessor {
         startSample = 0;
         endSample = allSamples.length;
       }
+
+      final int maxFallbackSamples =
+          (SignalConstants.fallbackMaxWindowSec * sampleRateHz).round();
+      if (endSample - startSample > maxFallbackSamples &&
+          activeSpan.startSample == 0 &&
+          activeSpan.endSample == allSamples.length) {
+        int peakIdx = 0;
+        double peakEnv = 0.0;
+        for (int i = 0; i < fullEnvelope.length; i++) {
+          if (fullEnvelope[i] > peakEnv) {
+            peakEnv = fullEnvelope[i];
+            peakIdx = i;
+          }
+        }
+        final int halfWin = maxFallbackSamples ~/ MathConstants.intTwo;
+        startSample = math.max(0, peakIdx - halfWin);
+        endSample = math.min(allSamples.length, startSample + maxFallbackSamples);
+        startSample = math.max(0, endSample - maxFallbackSamples);
+        signalStartSec = buffer.baseOffsetSeconds + startSample / sampleRateHz;
+        signalEndSec = buffer.baseOffsetSeconds + endSample / sampleRateHz;
+      }
     }
 
     return _buildProcessedSegment(
@@ -311,6 +375,9 @@ abstract final class SignalProcessor {
       endSample: endSample,
       signalStartSec: signalStartSec,
       signalEndSec: signalEndSec,
+      precomputedEnvelope: fullEnvelope != null
+          ? _slice(fullEnvelope, startSample, endSample)
+          : null,
     );
   }
 
@@ -334,6 +401,7 @@ abstract final class SignalProcessor {
     required int endSample,
     required double signalStartSec,
     required double signalEndSec,
+    Float64List? precomputedEnvelope,
   }) {
     final Float64List allSamples = buffer.samples;
     final int sampleRateHz = buffer.sampleRateHz;
@@ -343,11 +411,14 @@ abstract final class SignalProcessor {
     final double windowEndSec =
         buffer.baseOffsetSeconds + endSample / sampleRateHz;
 
-    final Float64List smoothedEnvelope = _extractSmoothedEnvelope(
-      samples: segment,
-      sampleRateHz: sampleRateHz,
-      carrierHz: carrierHz,
-    );
+    final Float64List smoothedEnvelope = (precomputedEnvelope != null &&
+            precomputedEnvelope.length == segment.length)
+        ? precomputedEnvelope
+        : _extractSmoothedEnvelope(
+            samples: segment,
+            sampleRateHz: sampleRateHz,
+            carrierHz: carrierHz,
+          );
 
     final ({double highThreshold, double lowThreshold, double robustHigh})
         thresholds = PulseExtractor.computeEnvelopeThresholds(
@@ -448,14 +519,16 @@ abstract final class SignalProcessor {
       lowCutHz: carrierHz - SignalConstants.narrowBandpassHalfWidthHz,
       highCutHz: carrierHz + SignalConstants.narrowBandpassHalfWidthHz,
     );
-    final Float64List analyticEnvelope =
-        HilbertEnvelope.computeEnvelope(narrowFiltered);
     final int smoothSamples = math.max(
       MathConstants.intOne,
       (SignalConstants.envelopeSmoothWindowSec * sampleRateHz).round(),
     );
-    final Float64List onEnv =
-        HilbertEnvelope.smoothMovingAverage(analyticEnvelope, smoothSamples);
+    final Float64List onEnv = HilbertEnvelope.computeQuadratureEnvelope(
+      signal: narrowFiltered,
+      sampleRateHz: sampleRateHz,
+      centerFreqHz: carrierHz,
+      smoothSamples: smoothSamples,
+    );
 
     final double nyquistHz = sampleRateHz / MathConstants.doubleTwo;
     final double lowFlankLow = carrierHz - SignalConstants.flankOuterOffsetHz;
@@ -485,9 +558,11 @@ abstract final class SignalProcessor {
         lowCutHz: lowFlankLow,
         highCutHz: lowFlankHigh,
       );
-      lowEnv = HilbertEnvelope.smoothMovingAverage(
-        HilbertEnvelope.computeEnvelope(lowFiltered),
-        flankSmoothSamples,
+      lowEnv = HilbertEnvelope.computeQuadratureEnvelope(
+        signal: lowFiltered,
+        sampleRateHz: sampleRateHz,
+        centerFreqHz: (lowFlankLow + lowFlankHigh) * MathConstants.doubleHalf,
+        smoothSamples: flankSmoothSamples,
       );
     }
 
@@ -499,9 +574,11 @@ abstract final class SignalProcessor {
         lowCutHz: highFlankLow,
         highCutHz: highFlankHigh,
       );
-      highEnv = HilbertEnvelope.smoothMovingAverage(
-        HilbertEnvelope.computeEnvelope(highFiltered),
-        flankSmoothSamples,
+      highEnv = HilbertEnvelope.computeQuadratureEnvelope(
+        signal: highFiltered,
+        sampleRateHz: sampleRateHz,
+        centerFreqHz: (highFlankLow + highFlankHigh) * MathConstants.doubleHalf,
+        smoothSamples: flankSmoothSamples,
       );
     }
 

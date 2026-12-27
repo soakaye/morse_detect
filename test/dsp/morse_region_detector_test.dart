@@ -10,6 +10,7 @@ import 'package:morse_detect/models/analysis_result.dart';
 import 'package:morse_detect/models/audio_buffer.dart';
 import 'package:morse_detect/services/analysis_pipeline.dart';
 import 'package:morse_detect/services/audio/demo_morse_synthesizer.dart';
+import 'package:morse_detect/services/dsp/morse_region_detector.dart';
 
 import '../fixtures/synthetic_morse_generator.dart';
 import '../test_constants.dart';
@@ -336,6 +337,77 @@ void main() {
       expect(found1180, isTrue,
           reason:
               'Blocks found: ${result.effectiveBlocks.map((b) => '${b.carrierFrequencyHz.toStringAsFixed(1)}Hz:${b.decodeResult.internationalGrouped}').toList()}');
+    });
+
+    test(
+        'caps extracted blocks and runs quickly on 20s 44.1kHz rhythmic multi-harmonic audio',
+        () {
+      const int sr = TestConstants.highSampleRate;
+      const int n = sr * 20;
+      final Float64List mixed = Float64List(n);
+      for (int i = 0; i < n; i++) {
+        final double t = i / sr;
+        final bool beatOn = (t * 4.0).floor() % 2 == 1;
+        if (beatOn) {
+          double v = 0.0;
+          final double baseHz = 320.0 + ((t.floor() % 3) * 140.0);
+          for (int h = 1; h <= 8; h++) {
+            v += 0.1 * math.sin(MathConstants.twoPi * baseHz * h * t);
+          }
+          mixed[i] = v;
+        }
+      }
+
+      final Stopwatch sw = Stopwatch()..start();
+      final AnalysisResult result = AnalysisPipeline.runSync(
+        buffer: AudioBuffer(
+          samples: mixed,
+          sampleRateHz: sr,
+          sourceLabel: 'stress_rhythmic_20s.wav',
+        ),
+        config: const AnalysisConfig(),
+      );
+      sw.stop();
+
+      expect(
+        result.blockCount,
+        lessThanOrEqualTo(SignalConstants.maxDetectedBlocks),
+      );
+      expect(sw.elapsedMilliseconds, lessThan(5000));
+    });
+
+    test(
+        'produces zero false regions on 15s 44.1kHz pure white noise and completes quickly',
+        () {
+      const int sr = TestConstants.highSampleRate;
+      const int n = sr * 15;
+      final Float64List noise = Float64List(n);
+      final math.Random rng = math.Random(TestConstants.syntheticSeed);
+      for (int i = 0; i < n; i++) {
+        noise[i] = rng.nextDouble() * 2.0 - 1.0;
+      }
+
+      const AnalysisConfig config = AnalysisConfig();
+      final RegionDetectionOutput scan = MorseRegionDetector.detectRegions(
+        samples: noise,
+        sampleRateHz: sr,
+        config: config,
+      );
+      expect(scan.regions, isEmpty);
+
+      final Stopwatch sw = Stopwatch()..start();
+      final AnalysisResult result = AnalysisPipeline.runSync(
+        buffer: AudioBuffer(
+          samples: noise,
+          sampleRateHz: sr,
+          sourceLabel: 'white_noise_15s.wav',
+        ),
+        config: config,
+      );
+      sw.stop();
+
+      expect(result.blockCount, 1);
+      expect(sw.elapsedMilliseconds, lessThan(5000));
     });
   });
 }

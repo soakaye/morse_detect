@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../constants/math_constants.dart';
+import '../constants/signal_constants.dart';
 import '../models/analysis_config.dart';
 import '../models/analysis_result.dart';
 import '../models/audio_buffer.dart';
@@ -23,23 +25,24 @@ class AnalysisPipeline {
     required AudioBuffer buffer,
     required AnalysisConfig config,
   }) {
+    final AudioBuffer workBuffer = _prepareWorkBuffer(buffer, config);
     final bool isManualWindow = !config.autoDetectWindow &&
         (config.windowStartSec != null || config.windowEndSec != null);
 
     if (isManualWindow) {
       final ProcessedSignal processed = SignalProcessor.process(
-        buffer: buffer,
+        buffer: workBuffer,
         config: config,
       );
       final MorseBlockResult singleBlock = _buildBlock(
         blockIndex: 0,
         processed: processed,
-        sampleRateHz: buffer.sampleRateHz,
+        sampleRateHz: workBuffer.sampleRateHz,
         config: config,
       );
       return AnalysisResult.fromBlocks(
         sourceLabel: buffer.sourceLabel,
-        sampleRateHz: buffer.sampleRateHz,
+        sampleRateHz: workBuffer.sampleRateHz,
         totalDurationSec: buffer.durationSeconds,
         baseOffsetSeconds: buffer.baseOffsetSeconds,
         blocks: <MorseBlockResult>[singleBlock],
@@ -47,15 +50,15 @@ class AnalysisPipeline {
     }
 
     final RegionDetectionOutput scan = MorseRegionDetector.detectRegions(
-      samples: buffer.samples,
-      sampleRateHz: buffer.sampleRateHz,
+      samples: workBuffer.samples,
+      sampleRateHz: workBuffer.sampleRateHz,
       config: config,
     );
 
     final List<MorseBlockResult> validBlocks = <MorseBlockResult>[];
     for (final DetectedRegion region in scan.regions) {
       final ProcessedSignal processed = SignalProcessor.processSpan(
-        buffer: buffer,
+        buffer: workBuffer,
         config: config,
         coreStartSample: region.startSample,
         coreEndSample: region.endSample,
@@ -65,7 +68,7 @@ class AnalysisPipeline {
       final MorseBlockResult candidate = _buildBlock(
         blockIndex: validBlocks.length,
         processed: processed,
-        sampleRateHz: buffer.sampleRateHz,
+        sampleRateHz: workBuffer.sampleRateHz,
         config: config,
       );
       if (candidate.pulses.length >= config.blockMinPulses) {
@@ -75,14 +78,14 @@ class AnalysisPipeline {
 
     if (validBlocks.isEmpty) {
       final ProcessedSignal fallbackProcessed = SignalProcessor.process(
-        buffer: buffer,
+        buffer: workBuffer,
         config: config,
       );
       validBlocks.add(
         _buildBlock(
           blockIndex: 0,
           processed: fallbackProcessed,
-          sampleRateHz: buffer.sampleRateHz,
+          sampleRateHz: workBuffer.sampleRateHz,
           config: config,
         ),
       );
@@ -90,10 +93,50 @@ class AnalysisPipeline {
 
     return AnalysisResult.fromBlocks(
       sourceLabel: buffer.sourceLabel,
-      sampleRateHz: buffer.sampleRateHz,
+      sampleRateHz: workBuffer.sampleRateHz,
       totalDurationSec: buffer.durationSeconds,
       baseOffsetSeconds: buffer.baseOffsetSeconds,
       blocks: validBlocks,
+    );
+  }
+
+  static AudioBuffer _prepareWorkBuffer(
+    AudioBuffer buffer,
+    AnalysisConfig config,
+  ) {
+    if (buffer.sampleRateHz <= SignalConstants.scanTargetMaxSampleRateHz) {
+      return buffer;
+    }
+    final int decimFactor =
+        buffer.sampleRateHz ~/ SignalConstants.scanDecimateTargetRateHz;
+    final double decimatedSr = buffer.sampleRateHz / decimFactor;
+    final double requiredNyquist = config.maxCarrierHz +
+        SignalConstants.flankOuterOffsetHz +
+        SignalConstants.nyquistSafetyMarginHz;
+    final int outLen = buffer.samples.length ~/ decimFactor;
+    if (decimFactor <= MathConstants.intOne ||
+        (decimatedSr / MathConstants.doubleTwo) <= requiredNyquist ||
+        outLen < SignalConstants.minAnalysisSamples) {
+      return buffer;
+    }
+
+    final Float64List source = buffer.samples;
+    final Float64List decimated = Float64List(outLen);
+    final double invFactor = MathConstants.doubleOne / decimFactor;
+    for (int i = 0; i < outLen; i++) {
+      final int base = i * decimFactor;
+      double acc = 0.0;
+      for (int k = 0; k < decimFactor; k++) {
+        acc += source[base + k];
+      }
+      decimated[i] = acc * invFactor;
+    }
+
+    return AudioBuffer(
+      samples: decimated,
+      sampleRateHz: decimatedSr.round(),
+      sourceLabel: buffer.sourceLabel,
+      baseOffsetSeconds: buffer.baseOffsetSeconds,
     );
   }
 

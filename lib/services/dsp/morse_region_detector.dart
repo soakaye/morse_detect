@@ -82,13 +82,46 @@ abstract final class MorseRegionDetector {
       );
     }
 
+    final int decimFactor =
+        sampleRateHz > SignalConstants.scanTargetMaxSampleRateHz
+            ? math.max(
+                MathConstants.intOne,
+                sampleRateHz ~/ SignalConstants.scanDecimateTargetRateHz,
+              )
+            : MathConstants.intOne;
+    final Float64List scanSamples;
+    final double effectiveSr;
+    if (decimFactor > MathConstants.intOne) {
+      final int outLen = samples.length ~/ decimFactor;
+      if (outLen < SignalConstants.minAnalysisSamples) {
+        return const RegionDetectionOutput(
+          regions: <DetectedRegion>[],
+          suppressedFreqRanges: <FreqExclusionRange>[],
+        );
+      }
+      scanSamples = Float64List(outLen);
+      final double invFactor = MathConstants.doubleOne / decimFactor;
+      for (int i = 0; i < outLen; i++) {
+        final int base = i * decimFactor;
+        double acc = 0.0;
+        for (int k = 0; k < decimFactor; k++) {
+          acc += samples[base + k];
+        }
+        scanSamples[i] = acc * invFactor;
+      }
+      effectiveSr = sampleRateHz / decimFactor;
+    } else {
+      scanSamples = samples;
+      effectiveSr = sampleRateHz.toDouble();
+    }
+
     final int targetFrameSamples =
-        (SignalConstants.blockFrameTargetSec * sampleRateHz).round();
+        (SignalConstants.blockFrameTargetSec * effectiveSr).round();
     final int fftSize = FftEngine.nextPowerOfTwo(targetFrameSamples).clamp(
       SignalConstants.blockMinFftSize,
       SignalConstants.blockMaxFftSize,
     );
-    if (samples.length < fftSize) {
+    if (scanSamples.length < fftSize) {
       return const RegionDetectionOutput(
         regions: <DetectedRegion>[],
         suppressedFreqRanges: <FreqExclusionRange>[],
@@ -99,10 +132,10 @@ abstract final class MorseRegionDetector {
       MathConstants.intOne,
       fftSize ~/ SignalConstants.blockHopDivisor,
     );
-    final double hopSec = hopSize / sampleRateHz;
-    final double freqStep = sampleRateHz / fftSize;
+    final double hopSec = hopSize / effectiveSr;
+    final double freqStep = effectiveSr / fftSize;
     final int frameCount =
-        ((samples.length - fftSize) ~/ hopSize) + MathConstants.intOne;
+        ((scanSamples.length - fftSize) ~/ hopSize) + MathConstants.intOne;
 
     final double searchLowHz = config.carrierFreqOverrideHz != null
         ? config.carrierFreqOverrideHz! -
@@ -147,7 +180,7 @@ abstract final class MorseRegionDetector {
     for (int f = 0; f < frameCount; f++) {
       final int offset = f * hopSize;
       for (int i = 0; i < fftSize; i++) {
-        realBuf[i] = samples[offset + i] * hann[i];
+        realBuf[i] = scanSamples[offset + i] * hann[i];
         imagBuf[i] = 0.0;
       }
       FftEngine.transformInPlace(realBuf, imagBuf);
@@ -351,6 +384,9 @@ abstract final class MorseRegionDetector {
       }
       if (!suppressed) {
         accepted.add(cand);
+        if (accepted.length >= SignalConstants.maxDetectedBlocks) {
+          break;
+        }
       }
     }
 
@@ -365,8 +401,12 @@ abstract final class MorseRegionDetector {
     final List<DetectedRegion> regions = accepted
         .map(
           (_CandidateTrack c) => DetectedRegion(
-            startSample: c.startFrame * hopSize,
-            endSample: math.min(samples.length, c.endFrame * hopSize + fftSize),
+            startSample:
+                math.min(samples.length, c.startFrame * hopSize * decimFactor),
+            endSample: math.min(
+              samples.length,
+              (c.endFrame * hopSize + fftSize) * decimFactor,
+            ),
             estimatedCarrierHz: c.freqHz,
             peakTonality: c.peakProminence,
           ),
@@ -485,7 +525,8 @@ abstract final class MorseRegionDetector {
       if (durSec > longestRunSec) {
         longestRunSec = durSec;
       }
-      if (durMs >= config.minPulseMs &&
+      if (run.onFrames >= SignalConstants.blockMinPulseFrames &&
+          durMs >= config.minPulseMs &&
           durSec <= SignalConstants.blockMaxSinglePulseSec) {
         validPulses += MathConstants.intOne;
       }
@@ -521,6 +562,11 @@ abstract final class MorseRegionDetector {
         math.sqrt(totalOnFrames.toDouble()) *
         (MathConstants.doubleOne +
             SignalConstants.blockScorePulseWeight * cappedPulses);
+
+    if (peakProm < SignalConstants.blockMinPeakProminence ||
+        score < SignalConstants.blockMinTrackScore) {
+      return null;
+    }
 
     return _CandidateTrack(
       freqHz: freqHz,

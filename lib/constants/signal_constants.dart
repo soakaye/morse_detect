@@ -121,7 +121,10 @@ abstract final class SignalConstants {
   static const int blockMinFftSize = 256;
   static const int blockMaxFftSize = 2048;
   static const double blockMinTonalityRatio = 4.5;
-  static const double blockMinLocalProminence = 3.5;
+  static const double blockMinLocalProminence = 4.2;
+  static const int blockMinPulseFrames = 2;
+  static const double blockMinPeakProminence = 6.0;
+  static const double blockMinTrackScore = 8.0;
   static const int blockFlankExcludeHalfBins = 2;
   static const int blockFlankOuterHalfBins = 9;
   static const double blockMinBinGlobalAmpRatio = 0.03;
@@ -147,4 +150,13 @@ abstract final class SignalConstants {
   static const int blockPeakExcludeHalfBins = 2;
   static const double blockScanPaddingSec = 0.25;
   static const int blockCarrierHistoryWindow = 8;
+
+  /// Performance bounding and high-sample-rate scan decimation constants.
+  static const int maxDetectedBlocks = 12;
+  static const int carrierFftMaxSize = 32768;
+  static const int carrierWelchMaxSegments = 8;
+  static const int phasorRenormMask = 4095;
+  static const int scanTargetMaxSampleRateHz = 24000;
+  static const int scanDecimateTargetRateHz = 14000;
+  static const double fallbackMaxWindowSec = 15.0;
 }
