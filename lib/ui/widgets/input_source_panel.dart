@@ -28,6 +28,7 @@ class InputSourcePanel extends StatelessWidget {
     required this.isBusy,
     required this.onModeChanged,
     required this.onPickFile,
+    this.onClearFile,
     required this.onAnalyze,
     required this.onLoadDemoSample,
     this.showDemoSelector = false,
@@ -59,6 +60,9 @@ class InputSourcePanel extends StatelessWidget {
 
   /// Called when the user taps the file chooser button.
   final VoidCallback onPickFile;
+
+  /// Called when the user clears the currently selected audio file.
+  final VoidCallback? onClearFile;
 
   /// Called when the user taps the primary analyze button.
   final VoidCallback onAnalyze;
@@ -130,15 +134,13 @@ class InputSourcePanel extends StatelessWidget {
             if (mode == InputSourceMode.file)
               _buildFileSelector(context, theme)
             else
-              TextField(
+              _buildClearableTextField(
+                context: context,
                 controller: urlController,
-                enabled: !isBusy,
                 keyboardType: TextInputType.url,
-                decoration: InputDecoration(
-                  labelText: context.tr(UiStrings.urlFieldLabel),
-                  hintText: context.tr(UiStrings.urlFieldHint),
-                  prefixIcon: const Icon(Icons.public),
-                ),
+                labelText: context.tr(UiStrings.urlFieldLabel),
+                hintText: context.tr(UiStrings.urlFieldHint),
+                prefixIcon: const Icon(Icons.public),
               ),
             const SizedBox(height: AppConstants.spacingXs),
             Theme(
@@ -161,30 +163,26 @@ class InputSourcePanel extends StatelessWidget {
                   Row(
                     children: <Widget>[
                       Expanded(
-                        child: TextField(
+                        child: _buildClearableTextField(
+                          context: context,
                           controller: clipStartController,
-                          enabled: !isBusy,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          decoration: InputDecoration(
-                            labelText: context.tr(UiStrings.clipStartLabel),
-                            hintText: context.tr(UiStrings.optionalHint),
-                          ),
+                          labelText: context.tr(UiStrings.clipStartLabel),
+                          hintText: context.tr(UiStrings.optionalHint),
                         ),
                       ),
                       const SizedBox(width: AppConstants.spacingSm),
                       Expanded(
-                        child: TextField(
+                        child: _buildClearableTextField(
+                          context: context,
                           controller: clipDurationController,
-                          enabled: !isBusy,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          decoration: InputDecoration(
-                            labelText: context.tr(UiStrings.clipDurationLabel),
-                            hintText: context.tr(UiStrings.optionalHint),
-                          ),
+                          labelText: context.tr(UiStrings.clipDurationLabel),
+                          hintText: context.tr(UiStrings.optionalHint),
                         ),
                       ),
                     ],
@@ -271,6 +269,45 @@ class InputSourcePanel extends StatelessWidget {
     );
   }
 
+  Widget _buildClearableTextField({
+    required BuildContext context,
+    required TextEditingController controller,
+    required TextInputType keyboardType,
+    required String labelText,
+    required String hintText,
+    Widget? prefixIcon,
+  }) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (
+        BuildContext context,
+        TextEditingValue value,
+        Widget? _,
+      ) {
+        return TextField(
+          controller: controller,
+          enabled: !isBusy,
+          keyboardType: keyboardType,
+          decoration: InputDecoration(
+            labelText: labelText,
+            hintText: hintText,
+            prefixIcon: prefixIcon,
+            suffixIcon: value.text.isEmpty
+                ? null
+                : IconButton(
+                    onPressed: isBusy ? null : controller.clear,
+                    icon: const Icon(
+                      Icons.clear,
+                      size: AppConstants.iconSizeSm,
+                    ),
+                    tooltip: context.tr(UiStrings.clearFieldTooltip),
+                  ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildFileSelector(BuildContext context, ThemeData theme) {
     final bool hasFile =
         selectedFileLabel != null && selectedFileLabel!.isNotEmpty;
@@ -284,20 +321,42 @@ class InputSourcePanel extends StatelessWidget {
         ),
         const SizedBox(height: AppConstants.spacingXs),
         Container(
-          padding: const EdgeInsets.all(AppConstants.spacingSm),
+          padding: EdgeInsets.fromLTRB(
+            AppConstants.spacingSm,
+            hasFile ? AppConstants.spacingXxs : AppConstants.spacingSm,
+            hasFile ? AppConstants.spacingXxs : AppConstants.spacingSm,
+            hasFile ? AppConstants.spacingXxs : AppConstants.spacingSm,
+          ),
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerHighest,
             borderRadius: BorderRadius.circular(AppConstants.radiusSm),
           ),
-          child: Text(
-            hasFile
-                ? selectedFileLabel!
-                : context.tr(UiStrings.noFileSelectedHint),
-            maxLines: AppConstants.maxLinesTwo,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontFamily: hasFile ? AppConstants.monospaceFontFamily : null,
-            ),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  hasFile
+                      ? selectedFileLabel!
+                      : context.tr(UiStrings.noFileSelectedHint),
+                  maxLines: AppConstants.maxLinesTwo,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontFamily:
+                        hasFile ? AppConstants.monospaceFontFamily : null,
+                  ),
+                ),
+              ),
+              if (hasFile && onClearFile != null)
+                IconButton(
+                  onPressed: isBusy ? null : onClearFile,
+                  icon: const Icon(
+                    Icons.close,
+                    size: AppConstants.iconSizeSm,
+                  ),
+                  tooltip: context.tr(UiStrings.clearFileTooltip),
+                  visualDensity: VisualDensity.compact,
+                ),
+            ],
           ),
         ),
       ],

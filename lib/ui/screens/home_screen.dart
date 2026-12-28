@@ -550,6 +550,7 @@ class _HomeScreenState extends State<HomeScreen> {
           isBusy: c.isBusy,
           onModeChanged: c.setInputMode,
           onPickFile: () => unawaited(c.pickFile()),
+          onClearFile: c.clearSelectedFile,
           onAnalyze: () => unawaited(c.analyzeFromSource()),
           onLoadDemoSample: () => unawaited(c.loadDemoSample()),
           showDemoSelector: kDebugMode,

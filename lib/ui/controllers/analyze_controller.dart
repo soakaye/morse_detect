@@ -257,6 +257,14 @@ class AnalyzeController extends ChangeNotifier {
     _notify();
   }
 
+  void clearSelectedFile() {
+    _selectedFilePath = null;
+    _selectedFileBytes = null;
+    _selectedFileLabel = null;
+    _errorMessage = null;
+    _notify();
+  }
+
   Future<void> loadDemoSample() async {
     await playbackService.stop();
     final DemoSampleOption option = _resolveSelectedDemoOption();

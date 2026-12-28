@@ -26,6 +26,8 @@ abstract final class UiStringsJa {
     UiStrings.tabAudioFile: '音声ファイル',
     UiStrings.tabAudioUrl: 'URL',
     UiStrings.selectAudioFileButton: '音声ファイルを選択',
+    UiStrings.clearFileTooltip: '選択ファイルを解除',
+    UiStrings.clearFieldTooltip: '入力をクリア',
     UiStrings.demoSampleSelectorLabel: 'デモ音源 (Debug)',
     UiStrings.loadDemoSampleButton: 'デモ音源を読み込む',
     UiStrings.noFileSelectedHint:

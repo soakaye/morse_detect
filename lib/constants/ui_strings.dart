@@ -17,6 +17,8 @@ abstract final class UiStrings {
   static const String tabAudioFile = 'Audio File';
   static const String tabAudioUrl = 'Audio URL';
   static const String selectAudioFileButton = 'Choose Audio File';
+  static const String clearFileTooltip = 'Clear selected file';
+  static const String clearFieldTooltip = 'Clear input';
   static const String demoSampleSelectorLabel = 'Demo Sample (Debug)';
   static const String loadDemoSampleButton = 'Load Demo Sample';
   static const String demoSampleLabelWabunIntl =
