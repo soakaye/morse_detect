@@ -121,3 +121,39 @@ flutter build linux --release      # Linux executable
 flutter build web --release        # Web app (JavaScript, build/web)
 flutter build web --wasm           # Web app (WebAssembly, build/web)
 ```
+
+## Deploying Web App to Google Cloud Run
+
+The repository includes a zero-dependency Node.js static server (`deploy/cloud_run/server.mjs`), a `Procfile`, and a `.gcloudignore` allowlist so the compiled `build/web/` bundle can be deployed directly to Cloud Run with `--no-build` (compatible with both Google Cloud Starter Tier and standard GCP projects).
+
+1. **Build the CSP-compatible release bundle** (bundles CanvasKit locally under `build/web/canvaskit/` so the strict Content-Security-Policy in `web/index.html` stays intact without external CDN scripts):
+
+```bash
+flutter build web --release --csp --no-web-resources-cdn --web-content-hash
+```
+
+2. **Preview uploaded files and optionally smoke-test locally**:
+
+```bash
+gcloud meta list-files-for-upload
+PORT=8080 node deploy/cloud_run/server.mjs
+```
+
+   Verify `GET /healthz` returns `200`, `index.html` and `flutter_bootstrap.js` return `Cache-Control: no-cache`, and `canvaskit/*.wasm` returns `Content-Type: application/wasm` without `immutable` caching.
+
+3. **Deploy to Cloud Run**:
+
+```bash
+# Starter Tier (add --max=1 --no-cpu-boost)
+CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy morse-detect \
+  --project="${PROJECT_ID}" \
+  --source . --no-build --base-image=nodejs22 --run-upload \
+  --region="${REGION}" --allow-unauthenticated \
+  --max=1 --no-cpu-boost \
+  --labels=managed-by=antigravity --quiet
+
+# Standard GCP project (BYOP): omit --max=1 --no-cpu-boost
+```
+
+   Cloud Run terminates HTTPS automatically, enabling browser microphone capture (`record_web`) in the Conversation tab. Note that the web build does not support YouTube URL downloads, and remote HTTPS audio URLs must allow CORS.
+

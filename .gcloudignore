@@ -1,0 +1,15 @@
+# Upload only the runtime static server and built Flutter web bundle.
+*
+!Procfile
+!deploy/
+deploy/*
+!deploy/cloud_run/
+deploy/cloud_run/*
+!deploy/cloud_run/server.mjs
+!build/
+build/*
+!build/web/
+!build/web/**
+build/web/**/*.map
+build/web/**/*.symbols
+build/web/.last_build_id
