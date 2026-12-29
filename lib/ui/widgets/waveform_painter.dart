@@ -132,14 +132,36 @@ abstract final class ChartDrawingUtils {
     }
   }
 
-  /// Draws the vertical playhead line and optional hover crosshair line.
+  /// Draws the vertical playhead line, optional hover crosshair line, and
+  /// optional dragged time-range selection highlight.
   static void drawOverlays({
     required Canvas canvas,
     required Rect rect,
     required WaveformPlotData data,
     double? playheadSec,
     double? hoverTimeSec,
+    double? rangeStartSec,
+    double? rangeEndSec,
   }) {
+    if (rangeStartSec != null && rangeEndSec != null) {
+      final double low = math.min(rangeStartSec, rangeEndSec);
+      final double high = math.max(rangeStartSec, rangeEndSec);
+      if (high > data.windowStartSec && low < data.windowEndSec) {
+        final double left = timeToX(low, data, rect);
+        final double right = timeToX(high, data, rect);
+        final Rect selRect = Rect.fromLTRB(left, rect.top, right, rect.bottom);
+        final Paint selFill = Paint()
+          ..color = const Color(ChartConstants.colorAccentCyan)
+              .withValues(alpha: ChartConstants.selectionOverlayAlpha);
+        final Paint selEdge = Paint()
+          ..color = const Color(ChartConstants.colorAccentCyan)
+          ..strokeWidth = ChartConstants.strokePlayhead;
+        canvas.drawRect(selRect, selFill);
+        canvas.drawLine(Offset(left, rect.top), Offset(left, rect.bottom), selEdge);
+        canvas.drawLine(Offset(right, rect.top), Offset(right, rect.bottom), selEdge);
+      }
+    }
+
     if (hoverTimeSec != null &&
         hoverTimeSec >= data.windowStartSec &&
         hoverTimeSec <= data.windowEndSec) {
@@ -219,6 +241,8 @@ class ChartOverlayPainter extends CustomPainter {
     required this.plotData,
     this.playheadSec,
     this.hoverTimeSec,
+    this.rangeStartSec,
+    this.rangeEndSec,
   });
 
   /// Time bounds used to project timestamps onto the plot rectangle.
@@ -230,6 +254,12 @@ class ChartOverlayPainter extends CustomPainter {
   /// Optional hovered pointer timestamp in seconds.
   final double? hoverTimeSec;
 
+  /// Optional dragged selection range start timestamp in seconds.
+  final double? rangeStartSec;
+
+  /// Optional dragged selection range end timestamp in seconds.
+  final double? rangeEndSec;
+
   @override
   void paint(Canvas canvas, Size size) {
     final Rect rect = ChartDrawingUtils.plotRect(size);
@@ -239,6 +269,8 @@ class ChartOverlayPainter extends CustomPainter {
       data: plotData,
       playheadSec: playheadSec,
       hoverTimeSec: hoverTimeSec,
+      rangeStartSec: rangeStartSec,
+      rangeEndSec: rangeEndSec,
     );
   }
 
@@ -246,7 +278,9 @@ class ChartOverlayPainter extends CustomPainter {
   bool shouldRepaint(covariant ChartOverlayPainter oldDelegate) {
     return oldDelegate.plotData != plotData ||
         oldDelegate.playheadSec != playheadSec ||
-        oldDelegate.hoverTimeSec != hoverTimeSec;
+        oldDelegate.hoverTimeSec != hoverTimeSec ||
+        oldDelegate.rangeStartSec != rangeStartSec ||
+        oldDelegate.rangeEndSec != rangeEndSec;
   }
 }
 

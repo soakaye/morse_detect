@@ -33,6 +33,7 @@ import 'package:morse_detect/ui/widgets/conversation_tab.dart';
 import 'package:morse_detect/ui/widgets/detected_blocks_panel.dart';
 import 'package:morse_detect/ui/widgets/input_source_panel.dart';
 import 'package:morse_detect/ui/widgets/offline_models_dialog.dart';
+import 'package:morse_detect/ui/widgets/signal_charts_panel.dart';
 import 'package:morse_detect/ui/widgets/signal_lamp_widget.dart';
 
 import '../test_constants.dart';
@@ -1062,6 +1063,149 @@ void main() {
       );
       expect(scrollable.position.pixels, greaterThan(0.0));
       expect(cardRect.center.dx, closeTo(viewportRect.center.dx, 2.0));
+    });
+
+    testWidgets(
+        'DetectedBlocksPanel allows dragging a time range on the timeline to re-analyze',
+        (WidgetTester tester) async {
+      final AudioBuffer demoBuffer = DemoMorseSynthesizer.createDemoBuffer();
+      final AnalysisResult result = AnalysisPipeline.runSync(
+        buffer: demoBuffer,
+        config: const AnalysisConfig(),
+      );
+
+      double? requestedStart;
+      double? requestedEnd;
+      bool resetCalled = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 600.0,
+                child: DetectedBlocksPanel(
+                  result: result,
+                  selectedBlockIndex: 0,
+                  abbreviations: const [],
+                  isRangeFiltered: true,
+                  onSelectBlock: (_) {},
+                  onCopyText: (_) {},
+                  onReanalyzeRange: (double start, double end) {
+                    requestedStart = start;
+                    requestedEnd = end;
+                  },
+                  onResetFullTrack: () {
+                    resetCalled = true;
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final Finder timelineBar = find.descendant(
+        of: find.byType(DetectedBlocksPanel),
+        matching: find.byType(GestureDetector).first,
+      );
+      final Rect barRect = tester.getRect(timelineBar);
+      await tester.dragFrom(
+        Offset(barRect.left + barRect.width * 0.2, barRect.center.dy),
+        Offset(barRect.width * 0.4, 0.0),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(UiStrings.reanalyzeRangeButton), findsOneWidget);
+      await tester.tap(find.text(UiStrings.reanalyzeRangeButton));
+      await tester.pumpAndSettle();
+
+      expect(requestedStart, isNotNull);
+      expect(requestedEnd, isNotNull);
+      expect(requestedEnd!, greaterThan(requestedStart!));
+      expect(
+        requestedStart!,
+        closeTo(result.totalDurationSec * 0.2, result.totalDurationSec * 0.08),
+      );
+      expect(
+        requestedEnd!,
+        closeTo(result.totalDurationSec * 0.6, result.totalDurationSec * 0.08),
+      );
+
+      await tester.tap(find.text(UiStrings.resetFullTrackButton));
+      await tester.pumpAndSettle();
+      expect(resetCalled, isTrue);
+    });
+
+    testWidgets(
+        'SignalChartsPanel allows dragging a time range directly on the waveform to re-analyze',
+        (WidgetTester tester) async {
+      final AudioBuffer demoBuffer = DemoMorseSynthesizer.createDemoBuffer();
+      final AnalysisResult result = AnalysisPipeline.runSync(
+        buffer: demoBuffer,
+        config: const AnalysisConfig(),
+      );
+      final MorseBlockResult block = result.blockAt(0);
+
+      double? requestedStart;
+      double? requestedEnd;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SizedBox(
+                width: 720.0,
+                child: SignalChartsPanel(
+                  block: block,
+                  playbackSnapshot: const PlaybackSnapshot(
+                    activeTrack: PlaybackTrack.none,
+                    isPlaying: false,
+                    positionSeconds: 0.0,
+                  ),
+                  onPlaySurrounding: () {},
+                  onPlayIsolated: () {},
+                  onStopAudio: () {},
+                  onExportIsolatedWav: () {},
+                  onReanalyzeRange: (double start, double end) {
+                    requestedStart = start;
+                    requestedEnd = end;
+                  },
+                  onResetFullTrack: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final Finder waveformGesture = find.descendant(
+        of: find.descendant(
+          of: find.byType(SignalChartsPanel),
+          matching: find.byType(ClipRRect),
+        ),
+        matching: find.byType(GestureDetector),
+      ).first;
+      final Rect rect = tester.getRect(waveformGesture);
+      await tester.dragFrom(
+        Offset(rect.left + rect.width * 0.25, rect.center.dy),
+        Offset(rect.width * 0.35, 0.0),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(UiStrings.reanalyzeRangeButton), findsOneWidget);
+      await tester.tap(find.text(UiStrings.reanalyzeRangeButton));
+      await tester.pumpAndSettle();
+
+      expect(requestedStart, isNotNull);
+      expect(requestedEnd, isNotNull);
+      expect(requestedEnd!, greaterThan(requestedStart!));
+      expect(requestedStart!, greaterThanOrEqualTo(block.plotData.windowStartSec));
+      expect(requestedEnd!, lessThanOrEqualTo(block.plotData.windowEndSec));
     });
   });
 }

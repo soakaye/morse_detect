@@ -87,6 +87,10 @@ abstract final class UiStringsJa {
     UiStrings.detectedBlocksHeader: '検出ブロック',
     UiStrings.allBlocksSummaryTitle: '全ブロック統合テキスト',
     UiStrings.blockTimelineLabel: 'トラック全体タイムライン',
+    UiStrings.timelineDragHint: 'タイムラインをドラッグして範囲を選択・再解析できます',
+    UiStrings.reanalyzeRangeButton: '選択範囲を再解析',
+    UiStrings.resetFullTrackButton: '全体に戻す',
+    UiStrings.clearRangeTooltip: '選択範囲を解除',
 
     // Signal charts.
     UiStrings.signalChartsHeader: '波形・スペクトログラム解析',
@@ -101,6 +105,7 @@ abstract final class UiStringsJa {
     UiStrings.legendDash: '長点',
     UiStrings.legendDetectedRegion: '検出区間',
     UiStrings.seekHint: '再生中はグラフをタップしてシーク可能',
+    UiStrings.chartDragRangeHint: '波形・グラフをドラッグして範囲を選択・再解析できます',
 
     // Pulse timing table.
     UiStrings.pulseTableHeader: 'パルス詳細',

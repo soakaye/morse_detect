@@ -58,6 +58,7 @@ abstract final class ChartConstants {
   static const double strokeGrid = 0.7;
   static const double strokeAxis = 1.0;
   static const double strokePlayhead = 1.8;
+  static const double selectionOverlayAlpha = 0.22;
   static const double strokeCrosshair = 1.0;
   static const double dashSegmentLength = 6.0;
   static const double dashGapLength = 4.0;

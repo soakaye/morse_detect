@@ -335,6 +335,11 @@ abstract final class UiStrings {
   static const String blockMinPulsesLabel = 'Min Pulses / Block';
   static const String pulseCountSuffix = ' pulses';
   static const String blockTimelineLabel = 'Track Timeline';
+  static const String timelineDragHint =
+      'Drag timeline to select a range and re-analyze';
+  static const String reanalyzeRangeButton = 'Re-analyze Range';
+  static const String resetFullTrackButton = 'Full Track';
+  static const String clearRangeTooltip = 'Clear selected range';
   static const String midDotSeparator = '|';
   static const String newlineSeparator = '\n';
   static const String jsonKeyTotalDurationSec = 'total_duration_sec';
@@ -438,6 +443,8 @@ abstract final class UiStrings {
       'Dakuten/handakuten marks are decomposed for Wabun Morse (e.g., voiced syllables become base + mark).';
   static const String toggleLanguageTooltip = 'Switch UI language (EN / JA)';
   static const String seekHint = 'Tap chart to seek while playing';
+  static const String chartDragRangeHint =
+      'Drag chart to select a range and re-analyze';
   static const String undoButton = 'Undo';
   static const String deletedAbbrevPrefix = 'Deleted: ';
 }

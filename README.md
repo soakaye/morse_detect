@@ -87,6 +87,7 @@ Key dependencies include `material_ui` (Material 3 UI & `GlobalMaterialLocalizat
 
 1. **English-Only Source & Documentation**: All identifiers, comments, error messages, tests, and documentation use English. Japanese characters are strictly isolated to `lib/constants/morse_tables.dart`, `lib/constants/abbreviation_defaults.dart`, and `lib/constants/ui_strings_ja.dart`.
 2. **Zero Non-Obvious Magic Literals**: Verified statically via `test/coding_standards_test.dart` using `package:analyzer`. Obvious small integers (`-1, 0, 1, 2, 3, 4, 8, 10, 16, 100`), unit doubles (`-1.0, 0.0, 0.5, 1.0, 2.0, 3.0, 100.0`), and short non-alphanumeric punctuation/separator strings (length <= 2) are permitted inline; all other constants live under `lib/constants/`.
+3. **Modular File & Function Sizes**: Documented in `.agents/rules/modularity.md` and enforced via `test/coding_standards_test.dart` (excluding `lib/constants/`). Target **<= 400 lines** per file (hard limit **500 lines**) and **<= 60 lines** per function/method/`build()` (hard limit **80 lines**). Pre-existing oversized files/functions are tracked in a shrinking baseline map so new bloat is prevented while refactoring proceeds incrementally.
 
 ---
 

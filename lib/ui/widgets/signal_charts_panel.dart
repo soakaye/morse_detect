@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +10,7 @@ import '../../constants/ui_strings.dart';
 import '../../models/morse_block_result.dart';
 import '../../models/pulse_event.dart';
 import '../../services/audio/audio_playback_service.dart';
+import '../theme/app_l10n.dart';
 import 'envelope_painter.dart';
 import 'spectrogram_painter.dart';
 import 'waveform_painter.dart';
@@ -25,6 +28,10 @@ class SignalChartsPanel extends StatefulWidget {
     required this.onStopAudio,
     required this.onExportIsolatedWav,
     this.onSeek,
+    this.isBusy = false,
+    this.isRangeFiltered = false,
+    this.onReanalyzeRange,
+    this.onResetFullTrack,
   });
 
   /// Extracted Morse block result containing plot arrays and detected pulses.
@@ -48,6 +55,18 @@ class SignalChartsPanel extends StatefulWidget {
   /// Optional callback seeking active playback to a track timestamp in seconds.
   final ValueChanged<double>? onSeek;
 
+  /// Whether DSP analysis is currently running.
+  final bool isBusy;
+
+  /// Whether the displayed block is currently restricted to a sub-range.
+  final bool isRangeFiltered;
+
+  /// Invoked when the user triggers re-analysis on a dragged chart range.
+  final void Function(double startSec, double endSec)? onReanalyzeRange;
+
+  /// Invoked when the user restores full-track analysis.
+  final VoidCallback? onResetFullTrack;
+
   @override
   State<SignalChartsPanel> createState() => _SignalChartsPanelState();
 }
@@ -56,6 +75,31 @@ class _SignalChartsPanelState extends State<SignalChartsPanel> {
   bool _showSpectrogram = true;
   bool _showPulseLabels = true;
   double? _hoverTimeSec;
+  double? _rangeStartSec;
+  double? _rangeEndSec;
+
+  ({double startSec, double endSec})? get _selectedRange {
+    final double? a = _rangeStartSec;
+    final double? b = _rangeEndSec;
+    if (a == null || b == null) {
+      return null;
+    }
+    final double start = math.min(a, b);
+    final double end = math.max(a, b);
+    if (end - start < AppConstants.minTimelineRangeSec) {
+      return null;
+    }
+    return (startSec: start, endSec: end);
+  }
+
+  @override
+  void didUpdateWidget(covariant SignalChartsPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.block != widget.block) {
+      _rangeStartSec = null;
+      _rangeEndSec = null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -121,6 +165,7 @@ class _SignalChartsPanelState extends State<SignalChartsPanel> {
             _buildPlaybackBar(theme),
             const SizedBox(height: AppConstants.spacingSm),
             _buildLegendRow(theme, hoveredPulse),
+            _buildRangeControls(context, theme),
             const SizedBox(height: AppConstants.spacingXs),
             ClipRRect(
               borderRadius: BorderRadius.circular(AppConstants.radiusSm),
@@ -240,15 +285,107 @@ class _SignalChartsPanelState extends State<SignalChartsPanel> {
     );
   }
 
+  Widget _buildRangeControls(BuildContext context, ThemeData theme) {
+    final ({double startSec, double endSec})? range = _selectedRange;
+    final bool canEdit = !widget.isBusy;
+    if (range == null && !widget.isRangeFiltered) {
+      if (widget.onReanalyzeRange == null) {
+        return const SizedBox.shrink();
+      }
+      return Padding(
+        padding: const EdgeInsets.only(top: AppConstants.spacingXxs),
+        child: Text(
+          context.tr(UiStrings.chartDragRangeHint),
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurface
+                .withValues(alpha: AppConstants.opacityMuted),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: AppConstants.spacingXs),
+      child: Wrap(
+        spacing: AppConstants.spacingXs,
+        runSpacing: AppConstants.spacingXxs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          if (range != null) ...<Widget>[
+            Chip(
+              visualDensity: VisualDensity.compact,
+              avatar: const Icon(
+                Icons.timelapse,
+                size: AppConstants.iconSizeSm,
+              ),
+              label: Text(
+                '${range.startSec.toStringAsFixed(MathConstants.decimalsTwo)}${UiStrings.blockTimeRangeSeparator}${range.endSec.toStringAsFixed(MathConstants.decimalsTwo)}${UiStrings.unitSecondsCompact}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontFamily: AppConstants.monospaceFontFamily,
+                ),
+              ),
+              onDeleted: canEdit
+                  ? () {
+                      setState(() {
+                        _rangeStartSec = null;
+                        _rangeEndSec = null;
+                      });
+                    }
+                  : null,
+              deleteButtonTooltipMessage:
+                  context.tr(UiStrings.clearRangeTooltip),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: canEdit && widget.onReanalyzeRange != null
+                  ? () => widget.onReanalyzeRange!(
+                        range.startSec,
+                        range.endSec,
+                      )
+                  : null,
+              icon: const Icon(
+                Icons.analytics_outlined,
+                size: AppConstants.iconSizeSm,
+              ),
+              label: Text(context.tr(UiStrings.reanalyzeRangeButton)),
+            ),
+          ],
+          if (widget.isRangeFiltered && widget.onResetFullTrack != null)
+            OutlinedButton.icon(
+              onPressed: canEdit ? widget.onResetFullTrack : null,
+              icon: const Icon(
+                Icons.zoom_out_map,
+                size: AppConstants.iconSizeSm,
+              ),
+              label: Text(context.tr(UiStrings.resetFullTrackButton)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  double _dxToClampedTime(double dx, Size size) {
+    final Rect rect = ChartDrawingUtils.plotRect(size);
+    final double clampedDx = dx.clamp(rect.left, rect.right);
+    return ChartDrawingUtils.xToTime(clampedDx, widget.block.plotData, size) ??
+        widget.block.plotData.windowStartSec;
+  }
+
   Widget _buildInteractiveCanvas({
     required double height,
     required CustomPainter basePainter,
     required double? playheadSec,
   }) {
+    final bool canDragRange =
+        !widget.isBusy && widget.onReanalyzeRange != null;
+    final ({double startSec, double endSec})? activeRange = _selectedRange;
+
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final Size canvasSize = Size(constraints.maxWidth, height);
         return MouseRegion(
+          cursor: canDragRange
+              ? SystemMouseCursors.precise
+              : SystemMouseCursors.basic,
           onHover: (PointerHoverEvent event) {
             _updateHover(event.localPosition.dx, canvasSize);
           },
@@ -273,9 +410,43 @@ class _SignalChartsPanelState extends State<SignalChartsPanel> {
                 }
               }
             },
+            onHorizontalDragStart: canDragRange
+                ? (DragStartDetails details) {
+                    final double t = _dxToClampedTime(
+                      details.localPosition.dx,
+                      canvasSize,
+                    );
+                    setState(() {
+                      _hoverTimeSec = t;
+                      _rangeStartSec = t;
+                      _rangeEndSec = t;
+                    });
+                  }
+                : null,
             onHorizontalDragUpdate: (DragUpdateDetails details) {
-              _updateHover(details.localPosition.dx, canvasSize);
+              if (canDragRange) {
+                final double t = _dxToClampedTime(
+                  details.localPosition.dx,
+                  canvasSize,
+                );
+                setState(() {
+                  _hoverTimeSec = t;
+                  _rangeEndSec = t;
+                });
+              } else {
+                _updateHover(details.localPosition.dx, canvasSize);
+              }
             },
+            onHorizontalDragEnd: canDragRange
+                ? (_) {
+                    if (_selectedRange == null) {
+                      setState(() {
+                        _rangeStartSec = null;
+                        _rangeEndSec = null;
+                      });
+                    }
+                  }
+                : null,
             child: Stack(
               children: <Widget>[
                 // Cache the static signal/spectrogram canvas independently from
@@ -292,6 +463,14 @@ class _SignalChartsPanelState extends State<SignalChartsPanel> {
                     plotData: widget.block.plotData,
                     playheadSec: playheadSec,
                     hoverTimeSec: _hoverTimeSec,
+                    rangeStartSec: activeRange?.startSec ??
+                        (_rangeStartSec != null && _rangeEndSec != null
+                            ? math.min(_rangeStartSec!, _rangeEndSec!)
+                            : null),
+                    rangeEndSec: activeRange?.endSec ??
+                        (_rangeStartSec != null && _rangeEndSec != null
+                            ? math.max(_rangeStartSec!, _rangeEndSec!)
+                            : null),
                   ),
                 ),
               ],

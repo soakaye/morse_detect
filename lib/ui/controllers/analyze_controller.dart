@@ -106,6 +106,7 @@ class AnalyzeController extends ChangeNotifier {
   String? _errorMessage;
   bool _isBusy = false;
   bool _hasPendingChanges = false;
+  bool _isRangeFiltered = false;
   bool _disposed = false;
 
   InputSourceMode get inputMode => _inputMode;
@@ -120,6 +121,7 @@ class AnalyzeController extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   bool get isBusy => _isBusy;
   bool get hasPendingChanges => _hasPendingChanges && _cachedBuffer != null;
+  bool get isRangeFiltered => _isRangeFiltered;
   MorseBlockResult? get activeBlock => _result?.blockAt(_selectedBlockIndex);
 
   void _notify() {
@@ -164,6 +166,7 @@ class AnalyzeController extends ChangeNotifier {
     _result = rxResult;
     _selectedBlockIndex = blockIndex;
     _hasPendingChanges = false;
+    _isRangeFiltered = false;
     _notify();
   }
 
@@ -286,6 +289,7 @@ class AnalyzeController extends ChangeNotifier {
       _result = analysisResult;
       _selectedBlockIndex = 0;
       _hasPendingChanges = false;
+      _isRangeFiltered = false;
     } catch (error) {
       _errorMessage = formatError(error);
     } finally {
@@ -339,6 +343,7 @@ class AnalyzeController extends ChangeNotifier {
       _result = analysisResult;
       _selectedBlockIndex = 0;
       _hasPendingChanges = false;
+      _isRangeFiltered = false;
     } catch (error) {
       _errorMessage = formatError(error);
     } finally {
@@ -367,6 +372,65 @@ class AnalyzeController extends ChangeNotifier {
       _result = analysisResult;
       _selectedBlockIndex = 0;
       _hasPendingChanges = false;
+      _isRangeFiltered = false;
+    } catch (error) {
+      _errorMessage = formatError(error);
+    } finally {
+      _isBusy = false;
+      _notify();
+    }
+  }
+
+  /// Slices the cached full audio buffer to [[startSec], [endSec]] and runs
+  /// a fresh multi-block STFT scan restricted to that selected time range.
+  Future<void> reanalyzeRange(double startSec, double endSec) async {
+    final AudioBuffer? buffer = _cachedBuffer;
+    if (buffer == null) {
+      return;
+    }
+    final double low = startSec < endSec ? startSec : endSec;
+    final double high = startSec < endSec ? endSec : startSec;
+    final double relStart =
+        (low - buffer.baseOffsetSeconds).clamp(0.0, buffer.durationSeconds);
+    final double relEnd =
+        (high - buffer.baseOffsetSeconds).clamp(relStart, buffer.durationSeconds);
+    final int startSample = (relStart * buffer.sampleRateHz).floor();
+    final int endSample = (relEnd * buffer.sampleRateHz)
+        .ceil()
+        .clamp(startSample, buffer.samples.length);
+    if (endSample - startSample < SignalConstants.minAnalysisSamples) {
+      onShowMessage(UiStrings.errorAudioTooShort);
+      return;
+    }
+
+    await playbackService.stop();
+    _isBusy = true;
+    _errorMessage = null;
+    _notify();
+
+    try {
+      final AudioBuffer sliced = AudioBuffer(
+        samples: Float64List.fromList(
+          buffer.samples.sublist(startSample, endSample),
+        ),
+        sampleRateHz: buffer.sampleRateHz,
+        sourceLabel: buffer.sourceLabel,
+        baseOffsetSeconds:
+            buffer.baseOffsetSeconds + (startSample / buffer.sampleRateHz),
+      );
+      final AnalysisConfig rangeConfig = buildEffectiveConfig().copyWith(
+        autoDetectWindow: true,
+        clearWindowStart: true,
+        clearWindowEnd: true,
+      );
+      final AnalysisResult analysisResult = await pipeline.analyze(
+        buffer: sliced,
+        config: rangeConfig,
+      );
+      _result = analysisResult;
+      _selectedBlockIndex = 0;
+      _hasPendingChanges = false;
+      _isRangeFiltered = true;
     } catch (error) {
       _errorMessage = formatError(error);
     } finally {

@@ -70,6 +70,8 @@ abstract final class TestConstants {
   static const String readmeFileName = 'README.md';
   static const String cjkRegexPattern =
       r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]';
+  static const int maxFileLines = 500;
+  static const int maxFunctionLines = 80;
 
   /// Pulse glitch test values.
   static const double glitchDurationSec = 0.004;
