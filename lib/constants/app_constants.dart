@@ -80,6 +80,7 @@ abstract final class AppConstants {
   static const double blockCardMinWidth = 210.0;
   static const double blockCardMaxWidth = 260.0;
   static const double blockListHeight = 112.0;
+  static const int blockScrollAnimationMs = 250;
 
   /// Monospace font family name.
   static const String monospaceFontFamily = 'monospace';

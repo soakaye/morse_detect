@@ -10,11 +10,13 @@ import '../../models/abbreviation_entry.dart';
 import '../../models/analysis_result.dart';
 import '../../models/morse_block_result.dart';
 import '../../models/morse_language.dart';
+import '../../services/audio/audio_playback_service.dart';
 import '../../services/morse/abbreviation_service.dart';
+import '../theme/app_l10n.dart';
 
 /// Displays an interactive full-track timeline bar, selectable Morse block
 /// cards, and a combined transcript summary across all extracted blocks.
-class DetectedBlocksPanel extends StatelessWidget {
+class DetectedBlocksPanel extends StatefulWidget {
   /// Creates a [DetectedBlocksPanel].
   const DetectedBlocksPanel({
     super.key,
@@ -23,6 +25,10 @@ class DetectedBlocksPanel extends StatelessWidget {
     required this.abbreviations,
     required this.onSelectBlock,
     required this.onCopyText,
+    this.playbackSnapshot,
+    this.onPlaySurrounding,
+    this.onPlayIsolated,
+    this.onStopAudio,
   });
 
   /// Multi-block analysis result covering the full input audio track.
@@ -40,17 +46,122 @@ class DetectedBlocksPanel extends StatelessWidget {
   /// Invoked when the user copies combined English or Japanese text.
   final ValueChanged<String> onCopyText;
 
+  /// Latest audio playback state for highlighting active play buttons.
+  final PlaybackSnapshot? playbackSnapshot;
+
+  /// Invoked when the user plays the surrounding audio clip for a block.
+  final ValueChanged<int>? onPlaySurrounding;
+
+  /// Invoked when the user plays the isolated Morse audio clip for a block.
+  final ValueChanged<int>? onPlayIsolated;
+
+  /// Invoked when the user stops the currently playing block clip.
+  final VoidCallback? onStopAudio;
+
+  @override
+  State<DetectedBlocksPanel> createState() => _DetectedBlocksPanelState();
+}
+
+class _DetectedBlocksPanelState extends State<DetectedBlocksPanel> {
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _viewportKey = GlobalKey();
+  List<GlobalKey> _cardKeys = <GlobalKey>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _syncCardKeys(widget.result.effectiveBlocks.length);
+    if (widget.selectedBlockIndex > 0) {
+      _scheduleCenterBlock(widget.selectedBlockIndex, animate: false);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant DetectedBlocksPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final int newCount = widget.result.effectiveBlocks.length;
+    final bool listChanged =
+        oldWidget.result != widget.result || _cardKeys.length != newCount;
+    if (listChanged) {
+      _syncCardKeys(newCount);
+    }
+    if (oldWidget.selectedBlockIndex != widget.selectedBlockIndex ||
+        listChanged) {
+      _scheduleCenterBlock(widget.selectedBlockIndex);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _syncCardKeys(int count) {
+    if (_cardKeys.length == count) {
+      return;
+    }
+    _cardKeys = List<GlobalKey>.generate(count, (_) => GlobalKey());
+  }
+
+  void _scheduleCenterBlock(int index, {bool animate = true}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) {
+        return;
+      }
+      if (index < 0 || index >= _cardKeys.length) {
+        return;
+      }
+      final RenderObject? cardObject =
+          _cardKeys[index].currentContext?.findRenderObject();
+      final RenderObject? viewportObject =
+          _viewportKey.currentContext?.findRenderObject();
+      if (cardObject is! RenderBox || viewportObject is! RenderBox) {
+        return;
+      }
+      final Offset cardTopLeft = cardObject.localToGlobal(
+        Offset.zero,
+        ancestor: viewportObject,
+      );
+      final double cardCenter =
+          cardTopLeft.dx + cardObject.size.width * MathConstants.doubleHalf;
+      final double viewportCenter =
+          viewportObject.size.width * MathConstants.doubleHalf;
+      final double targetOffset =
+          (_scrollController.offset + (cardCenter - viewportCenter)).clamp(
+        _scrollController.position.minScrollExtent,
+        _scrollController.position.maxScrollExtent,
+      );
+      if ((targetOffset - _scrollController.offset).abs() <=
+          MathConstants.normEpsilon) {
+        return;
+      }
+      if (animate) {
+        _scrollController.animateTo(
+          targetOffset,
+          duration: const Duration(
+            milliseconds: AppConstants.blockScrollAnimationMs,
+          ),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _scrollController.jumpTo(targetOffset);
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final List<MorseBlockResult> blocks = result.effectiveBlocks;
-    final int safeIndex =
-        selectedBlockIndex.clamp(0, blocks.length - MathConstants.intOne);
-    final double totalDuration = result.totalDurationSec > 0.0
-        ? result.totalDurationSec
+    final List<MorseBlockResult> blocks = widget.result.effectiveBlocks;
+    _syncCardKeys(blocks.length);
+    final int safeIndex = widget.selectedBlockIndex
+        .clamp(0, blocks.length - MathConstants.intOne);
+    final double totalDuration = widget.result.totalDurationSec > 0.0
+        ? widget.result.totalDurationSec
         : math.max(
             MathConstants.normEpsilon,
-            result.plotData.windowDurationSec,
+            widget.result.plotData.windowDurationSec,
           );
 
     return Card(
@@ -97,6 +208,8 @@ class DetectedBlocksPanel extends StatelessWidget {
             _buildTimelineBar(blocks, safeIndex, totalDuration),
             const SizedBox(height: AppConstants.spacingSm),
             SingleChildScrollView(
+              key: _viewportKey,
+              controller: _scrollController,
               scrollDirection: Axis.horizontal,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -104,15 +217,57 @@ class DetectedBlocksPanel extends StatelessWidget {
                   for (int i = 0; i < blocks.length; i++) ...<Widget>[
                     if (i > 0) const SizedBox(width: AppConstants.spacingXs),
                     _BlockCard(
+                      key: _cardKeys[i],
                       block: blocks[i],
                       isSelected: i == safeIndex,
-                      onTap: () => onSelectBlock(i),
+                      isPlayingSurrounding: i == safeIndex &&
+                          (widget.playbackSnapshot?.isPlaying ?? false) &&
+                          widget.playbackSnapshot?.activeTrack ==
+                              PlaybackTrack.surrounding,
+                      isPlayingIsolated: i == safeIndex &&
+                          (widget.playbackSnapshot?.isPlaying ?? false) &&
+                          widget.playbackSnapshot?.activeTrack ==
+                              PlaybackTrack.isolated,
+                      onTap: () {
+                        widget.onSelectBlock(i);
+                        _scheduleCenterBlock(i);
+                      },
+                      onPlaySurrounding: widget.onPlaySurrounding == null
+                          ? null
+                          : () {
+                              final bool stopActive = i == safeIndex &&
+                                  (widget.playbackSnapshot?.isPlaying ??
+                                      false) &&
+                                  widget.playbackSnapshot?.activeTrack ==
+                                      PlaybackTrack.surrounding;
+                              if (stopActive) {
+                                widget.onStopAudio?.call();
+                              } else {
+                                widget.onPlaySurrounding!(i);
+                                _scheduleCenterBlock(i);
+                              }
+                            },
+                      onPlayIsolated: widget.onPlayIsolated == null
+                          ? null
+                          : () {
+                              final bool stopActive = i == safeIndex &&
+                                  (widget.playbackSnapshot?.isPlaying ??
+                                      false) &&
+                                  widget.playbackSnapshot?.activeTrack ==
+                                      PlaybackTrack.isolated;
+                              if (stopActive) {
+                                widget.onStopAudio?.call();
+                              } else {
+                                widget.onPlayIsolated!(i);
+                                _scheduleCenterBlock(i);
+                              }
+                            },
                     ),
                   ],
                 ],
               ),
             ),
-            if (result.hasMultipleBlocks) ...<Widget>[
+            if (widget.result.hasMultipleBlocks) ...<Widget>[
               const SizedBox(height: AppConstants.spacingSm),
               _buildCombinedSummary(theme, blocks),
             ],
@@ -140,9 +295,10 @@ class DetectedBlocksPanel extends StatelessWidget {
               width: barSize.width,
               blocks: blocks,
               totalDuration: totalDuration,
-              baseOffset: result.baseOffsetSeconds,
+              baseOffset: widget.result.baseOffsetSeconds,
             );
-            onSelectBlock(hitIndex);
+            widget.onSelectBlock(hitIndex);
+            _scheduleCenterBlock(hitIndex);
           },
           child: ClipRRect(
             borderRadius: BorderRadius.circular(AppConstants.radiusSm),
@@ -152,7 +308,7 @@ class DetectedBlocksPanel extends StatelessWidget {
                 blocks: blocks,
                 selectedIndex: safeIndex,
                 totalDurationSec: totalDuration,
-                baseOffsetSec: result.baseOffsetSeconds,
+                baseOffsetSec: widget.result.baseOffsetSeconds,
               ),
             ),
           ),
@@ -170,7 +326,7 @@ class DetectedBlocksPanel extends StatelessWidget {
           (MorseBlockResult b) => AbbreviationService.expand(
             text: b.decodeResult.internationalGrouped,
             language: MorseLanguage.english,
-            entries: abbreviations,
+            entries: widget.abbreviations,
           ).expandedSentence,
         )
         .where((String line) => line.isNotEmpty)
@@ -180,7 +336,7 @@ class DetectedBlocksPanel extends StatelessWidget {
           (MorseBlockResult b) => AbbreviationService.expand(
             text: b.decodeResult.wabunComposed,
             language: MorseLanguage.japanese,
-            entries: abbreviations,
+            entries: widget.abbreviations,
           ).expandedSentence,
         )
         .where((String line) => line.isNotEmpty)
@@ -212,7 +368,7 @@ class DetectedBlocksPanel extends StatelessWidget {
               label: UiStrings.expandedEnglishLabel,
               value: combinedEn,
               tooltip: UiStrings.copyCombinedEnglishTooltip,
-              onCopy: () => onCopyText(combinedEn),
+              onCopy: () => widget.onCopyText(combinedEn),
             ),
           if (combinedEn.isNotEmpty && combinedJa.isNotEmpty)
             const SizedBox(height: AppConstants.spacingXxs),
@@ -221,7 +377,7 @@ class DetectedBlocksPanel extends StatelessWidget {
               label: UiStrings.expandedJapaneseLabel,
               value: combinedJa,
               tooltip: UiStrings.copyCombinedJapaneseTooltip,
-              onCopy: () => onCopyText(combinedJa),
+              onCopy: () => widget.onCopyText(combinedJa),
             ),
         ],
       ),
@@ -261,14 +417,23 @@ class DetectedBlocksPanel extends StatelessWidget {
 
 class _BlockCard extends StatelessWidget {
   const _BlockCard({
+    super.key,
     required this.block,
     required this.isSelected,
+    required this.isPlayingSurrounding,
+    required this.isPlayingIsolated,
     required this.onTap,
+    this.onPlaySurrounding,
+    this.onPlayIsolated,
   });
 
   final MorseBlockResult block;
   final bool isSelected;
+  final bool isPlayingSurrounding;
+  final bool isPlayingIsolated;
   final VoidCallback onTap;
+  final VoidCallback? onPlaySurrounding;
+  final VoidCallback? onPlayIsolated;
 
   @override
   Widget build(BuildContext context) {
@@ -356,6 +521,120 @@ class _BlockCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (onPlaySurrounding != null ||
+                    onPlayIsolated != null) ...<Widget>[
+                  const SizedBox(height: AppConstants.spacingXs),
+                  Row(
+                    children: <Widget>[
+                      if (onPlaySurrounding != null)
+                        Expanded(
+                          child: _CompactPlayButton(
+                            icon: isPlayingSurrounding
+                                ? Icons.stop
+                                : Icons.play_arrow,
+                            label: context.tr(UiStrings.shortPlaySurrounding),
+                            tooltip: context.tr(
+                              isPlayingSurrounding
+                                  ? UiStrings.stopAudioButton
+                                  : UiStrings.playSurroundingButton,
+                            ),
+                            isActive: isPlayingSurrounding,
+                            onPressed: onPlaySurrounding!,
+                          ),
+                        ),
+                      if (onPlaySurrounding != null && onPlayIsolated != null)
+                        const SizedBox(width: AppConstants.spacingXxs),
+                      if (onPlayIsolated != null)
+                        Expanded(
+                          child: _CompactPlayButton(
+                            icon: isPlayingIsolated
+                                ? Icons.stop
+                                : Icons.graphic_eq,
+                            label: context.tr(UiStrings.shortPlayIsolated),
+                            tooltip: context.tr(
+                              isPlayingIsolated
+                                  ? UiStrings.stopAudioButton
+                                  : UiStrings.playIsolatedButton,
+                            ),
+                            isActive: isPlayingIsolated,
+                            onPressed: onPlayIsolated!,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactPlayButton extends StatelessWidget {
+  const _CompactPlayButton({
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    required this.isActive,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final bool isActive;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final Color fgColor = isActive
+        ? theme.colorScheme.onPrimaryContainer
+        : theme.colorScheme.onSurface;
+    final Color bgColor = isActive
+        ? theme.colorScheme.primaryContainer
+        : theme.colorScheme.surface;
+
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(AppConstants.radiusSm),
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(AppConstants.radiusSm),
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppConstants.spacingXxs,
+              vertical: AppConstants.spacingXxs,
+            ),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppConstants.radiusSm),
+              border: Border.all(
+                color: isActive
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.outline,
+                width: AppConstants.borderWidthThin,
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(icon, size: AppConstants.iconSizeSm, color: fgColor),
+                const SizedBox(width: AppConstants.spacingXxs),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: AppConstants.maxLinesSingle,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: fgColor,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],

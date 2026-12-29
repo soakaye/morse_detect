@@ -394,10 +394,19 @@ class AnalyzeController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> playSurrounding() async {
-    final MorseBlockResult? block = activeBlock;
-    if (block == null) {
+  Future<void> playSurrounding() => playSurroundingBlock(_selectedBlockIndex);
+
+  Future<void> playSurroundingBlock(int blockIndex) async {
+    final AnalysisResult? current = _result;
+    if (current == null) {
       return;
+    }
+    final int safeIndex =
+        blockIndex.clamp(0, current.effectiveBlocks.length - 1);
+    final MorseBlockResult block = current.blockAt(safeIndex);
+    if (_selectedBlockIndex != safeIndex) {
+      _selectedBlockIndex = safeIndex;
+      _notify();
     }
     try {
       final String? path = block.surroundingWavPath;
@@ -417,10 +426,19 @@ class AnalyzeController extends ChangeNotifier {
     }
   }
 
-  Future<void> playIsolated() async {
-    final MorseBlockResult? block = activeBlock;
-    if (block == null) {
+  Future<void> playIsolated() => playIsolatedBlock(_selectedBlockIndex);
+
+  Future<void> playIsolatedBlock(int blockIndex) async {
+    final AnalysisResult? current = _result;
+    if (current == null) {
       return;
+    }
+    final int safeIndex =
+        blockIndex.clamp(0, current.effectiveBlocks.length - 1);
+    final MorseBlockResult block = current.blockAt(safeIndex);
+    if (_selectedBlockIndex != safeIndex) {
+      _selectedBlockIndex = safeIndex;
+      _notify();
     }
     try {
       final String? path = block.isolatedWavPath;

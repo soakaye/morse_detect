@@ -137,14 +137,14 @@ abstract final class SignalConstants {
   static const int blockMinFftSize = 256;
   static const int blockMaxFftSize = 2048;
   static const double blockMinTonalityRatio = 4.5;
-  static const double blockMinLocalProminence = 4.2;
+  static const double blockMinLocalProminence = 3.5;
   static const int blockMinPulseFrames = 2;
-  static const double blockMinPeakProminence = 6.0;
-  static const double blockMinTrackScore = 8.0;
+  static const double blockMinPeakProminence = 5.5;
+  static const double blockMinTrackScore = 6.5;
   static const int blockFlankExcludeHalfBins = 2;
   static const int blockFlankOuterHalfBins = 9;
-  static const double blockMinBinGlobalAmpRatio = 0.03;
-  static const double blockMinBinSelfAmpRatio = 0.20;
+  static const double blockMinBinGlobalAmpRatio = 0.008;
+  static const double blockMinBinSelfAmpRatio = 0.0;
   static const double blockMinRelativeAmplitude = 0.12;
   static const double blockMaxSinglePulseSec = 2.5;
   static const double blockSustainedDominanceRatio = 0.80;
@@ -178,7 +178,7 @@ abstract final class SignalConstants {
   static const int blockSubharmonicDivisorTwo = 2;
   static const int blockSubharmonicDivisorThree = 3;
   static const int blockSubharmonicFlankOffsetBins = 3;
-  static const double blockMaxOffToOnRatio = 0.45;
+  static const double blockMaxOffToOnRatio = 0.62;
   static const double blockMinContrastFloor = 0.1;
   static const double blockPercentile90 = 0.90;
   static const int blockMaxUnresolvedGroupLen = 7;
@@ -201,7 +201,7 @@ abstract final class SignalConstants {
   static const double pulseVerifyBandGuardRatio = 0.65;
 
   /// Performance bounding and high-sample-rate scan decimation constants.
-  static const int maxDetectedBlocks = 12;
+  static const int maxDetectedBlocks = 24;
   static const int carrierFftMaxSize = 32768;
   static const int carrierWelchMaxSegments = 8;
   static const int phasorRenormMask = 4095;

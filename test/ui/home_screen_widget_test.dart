@@ -11,9 +11,12 @@ import 'package:morse_detect/models/analysis_config.dart';
 import 'package:morse_detect/models/analysis_result.dart';
 import 'package:morse_detect/models/audio_buffer.dart';
 import 'package:morse_detect/models/encoded_morse_sequence.dart';
+import 'package:morse_detect/models/morse_block_result.dart';
+import 'package:morse_detect/models/morse_decode_result.dart';
 import 'package:morse_detect/models/morse_language.dart';
 import 'package:morse_detect/models/translation_language.dart';
 import 'package:morse_detect/models/translation_models.dart';
+import 'package:morse_detect/models/waveform_plot_data.dart';
 import 'package:morse_detect/services/analysis_pipeline.dart';
 import 'package:morse_detect/services/audio/audio_playback_service.dart';
 import 'package:morse_detect/services/audio/demo_morse_synthesizer.dart';
@@ -393,12 +396,24 @@ void main() {
       expect(find.text('${UiStrings.blockLabelPrefix}1'), findsOneWidget);
       expect(find.text('${UiStrings.blockLabelPrefix}2'), findsOneWidget);
       expect(find.text(UiStrings.allBlocksSummaryTitle), findsOneWidget);
+      expect(find.text(UiStrings.shortPlaySurrounding), findsNWidgets(2));
+      expect(find.text(UiStrings.shortPlayIsolated), findsNWidgets(2));
 
       await tester.tap(find.text('${UiStrings.blockLabelPrefix}2'));
       await tester.pumpAndSettle();
       expect(
         find.text(
           '${UiStrings.blockLabelPrefix}2${UiStrings.blockOfSeparator}2',
+        ),
+        findsOneWidget,
+      );
+
+      // Playing isolated clip directly from Block #1 card switches selection to #1.
+      await tester.tap(find.text(UiStrings.shortPlayIsolated).first);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          '${UiStrings.blockLabelPrefix}1${UiStrings.blockOfSeparator}2',
         ),
         findsOneWidget,
       );
@@ -927,6 +942,126 @@ void main() {
       expect(find.text(UiStrings.clearSearchButton), findsOneWidget);
 
       tester.view.resetPhysicalSize();
+    });
+
+    testWidgets(
+        'DetectedBlocksPanel centers selected block card when tapping timeline indicator',
+        (WidgetTester tester) async {
+      final List<MorseBlockResult> blocks = List<MorseBlockResult>.generate(
+        8,
+        (int i) => MorseBlockResult(
+          blockIndex: i,
+          carrierFrequencyHz: 800.0 + i * 50.0,
+          pulses: const [],
+          decodeResult: const MorseDecodeResult(
+            wordGroups: <List<String>>[
+              <String>['...'],
+            ],
+            flatGroups: <String>['...'],
+            joinedPattern: '...',
+            formattedPattern: '...',
+            internationalGrouped: 'S',
+            internationalJoined: 'S',
+            wabunComposed: 'S',
+            wabunRawGrouped: 'S',
+            wabunJoined: 'S',
+            estimatedWpm: 18.0,
+            effectiveDashThresholdMs: 130.0,
+            effectiveCharGapMs: 100.0,
+            effectiveWordGapMs: 280.0,
+          ),
+          plotData: WaveformPlotData(
+            windowStartSec: i * 10.0,
+            windowEndSec: i * 10.0 + 4.0,
+            signalStartSec: i * 10.0 + 1.0,
+            signalEndSec: i * 10.0 + 3.0,
+            waveformTimesSec: Float64List(0),
+            waveformMinValues: Float64List(0),
+            waveformMaxValues: Float64List(0),
+            envelopeTimesSec: Float64List(0),
+            envelopeValues: Float64List(0),
+            envelopeThreshold: 0.5,
+            envelopePeak: 1.0,
+            spectrogramTimesSec: Float64List(0),
+            spectrogramFreqsHz: Float64List(0),
+            spectrogramDbMatrix: Float64List(0),
+            spectrogramDisplayMaxHz: 3000.0,
+          ),
+          surroundingWavBytes: Uint8List(0),
+          isolatedWavBytes: Uint8List(0),
+        ),
+      );
+      final AnalysisResult result = AnalysisResult.fromBlocks(
+        sourceLabel: 'multi_test.wav',
+        sampleRateHz: 16000,
+        totalDurationSec: 80.0,
+        baseOffsetSeconds: 0.0,
+        blocks: blocks,
+      );
+
+      int selectedIndex = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 520.0,
+                child: StatefulBuilder(
+                  builder: (BuildContext context, StateSetter setState) {
+                    return DetectedBlocksPanel(
+                      result: result,
+                      selectedBlockIndex: selectedIndex,
+                      abbreviations: const [],
+                      onSelectBlock: (int idx) {
+                        setState(() {
+                          selectedIndex = idx;
+                        });
+                      },
+                      onCopyText: (_) {},
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final Finder timelineBar = find.descendant(
+        of: find.byType(DetectedBlocksPanel),
+        matching: find.byType(GestureDetector).first,
+      );
+      final Rect barRect = tester.getRect(timelineBar);
+      // Block #5 spans 51.0..53.0s inside 0.0..80.0s -> ratio ~0.65.
+      final Offset tapPos = Offset(
+        barRect.left + barRect.width * (52.0 / 80.0),
+        barRect.center.dy,
+      );
+      await tester.tapAt(tapPos);
+      await tester.pumpAndSettle();
+
+      expect(selectedIndex, 5);
+      final Finder blockStrip = find.descendant(
+        of: find.byType(DetectedBlocksPanel),
+        matching: find.byType(SingleChildScrollView),
+      );
+      final ScrollableState scrollable = tester.state<ScrollableState>(
+        find.descendant(
+          of: blockStrip,
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      final Rect viewportRect = tester.getRect(blockStrip);
+      final Rect cardRect = tester.getRect(
+        find.ancestor(
+          of: find.text('${UiStrings.blockLabelPrefix}6'),
+          matching: find.byType(InkWell),
+        ),
+      );
+      expect(scrollable.position.pixels, greaterThan(0.0));
+      expect(cardRect.center.dx, closeTo(viewportRect.center.dx, 2.0));
     });
   });
 }

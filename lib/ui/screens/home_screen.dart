@@ -643,7 +643,13 @@ class _HomeScreenState extends State<HomeScreen> {
           result: result,
           selectedBlockIndex: _analyzeController.selectedBlockIndex,
           abbreviations: activeAbbrevs,
+          playbackSnapshot: _playbackSnapshot,
           onSelectBlock: _analyzeController.selectBlock,
+          onPlaySurrounding: (int index) =>
+              unawaited(_analyzeController.playSurroundingBlock(index)),
+          onPlayIsolated: (int index) =>
+              unawaited(_analyzeController.playIsolatedBlock(index)),
+          onStopAudio: () => unawaited(_analyzeController.stopAudio()),
           onCopyText: _handleCopyText,
         ),
         const SizedBox(height: AppConstants.spacingSm),

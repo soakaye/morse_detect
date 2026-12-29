@@ -95,6 +95,8 @@ abstract final class UiStringsJa {
     UiStrings.playSurroundingButton: '元音声を再生',
     UiStrings.playIsolatedButton: '抽出音を再生',
     UiStrings.stopAudioButton: '停止',
+    UiStrings.shortPlaySurrounding: '元音声',
+    UiStrings.shortPlayIsolated: '抽出音',
     UiStrings.legendDot: '短点',
     UiStrings.legendDash: '長点',
     UiStrings.legendDetectedRegion: '検出区間',

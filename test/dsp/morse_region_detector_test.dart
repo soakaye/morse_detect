@@ -479,6 +479,58 @@ void main() {
       expect(totalSec, 7.0);
     });
 
+    test(
+        'detects quiet intro Morse even when a much louder chorus later shares the same frequency',
+        () {
+      const int sr = TestConstants.sampleRate;
+      final AudioBuffer introMorse = SyntheticMorseGenerator.generate(
+        pattern: TestConstants.patternSos,
+        carrierHz: 1000.0,
+        dotUnitSec: TestConstants.dotUnitStandardSec,
+        leadingSilenceSec: 0.4,
+        trailingSilenceSec: 0.6,
+      );
+      const int totalSamples = sr * 12;
+      final Float64List mixed = Float64List(totalSamples);
+      final math.Random rng = math.Random(TestConstants.syntheticSeed);
+
+      // Quiet intro Morse (~0.025 peak) with light static noise.
+      for (int i = 0; i < introMorse.samples.length && i < totalSamples; i++) {
+        mixed[i] += introMorse.samples[i] * 0.025 +
+            0.004 * (rng.nextDouble() * 2.0 - 1.0);
+      }
+
+      // Very loud chorus 3 seconds later that hits the exact same 1000 Hz bin.
+      for (int i = sr * 5; i < totalSamples; i++) {
+        final double t = i / sr;
+        mixed[i] += 0.90 * math.sin(MathConstants.twoPi * 1000.0 * t) +
+            0.50 * math.sin(MathConstants.twoPi * 500.0 * t) +
+            0.40 * math.sin(MathConstants.twoPi * 1500.0 * t);
+      }
+
+      final AnalysisResult result = AnalysisPipeline.runSync(
+        buffer: AudioBuffer(
+          samples: mixed,
+          sampleRateHz: sr,
+          sourceLabel: 'full_song_quiet_intro_morse.wav',
+        ),
+        config: const AnalysisConfig(),
+      );
+
+      final bool foundIntroSos = result.effectiveBlocks.any(
+        (block) =>
+            (block.carrierFrequencyHz - 1000.0).abs() < 20.0 &&
+            block.decodeResult.internationalGrouped ==
+                TestConstants.expectedSos,
+      );
+      expect(
+        foundIntroSos,
+        isTrue,
+        reason:
+            'Blocks found: ${result.effectiveBlocks.map((b) => '${b.carrierFrequencyHz.toStringAsFixed(1)}Hz@${b.plotData.signalStartSec.toStringAsFixed(2)}s:${b.decodeResult.internationalGrouped}').toList()}',
+      );
+    });
+
     test('manual high-pass filter removes low-frequency interfering Morse', () {
       final AudioBuffer lowBlock = SyntheticMorseGenerator.generate(
         pattern: TestConstants.patternSos,

@@ -107,6 +107,8 @@ abstract final class UiStrings {
   static const String playSurroundingButton = 'Play Surrounding';
   static const String playIsolatedButton = 'Play Isolated Morse';
   static const String stopAudioButton = 'Stop';
+  static const String shortPlaySurrounding = 'Surrounding';
+  static const String shortPlayIsolated = 'Isolated';
   static const String audioExportedPrefix = 'Saved file to: ';
 
   /// Pulse timing breakdown table headers.
