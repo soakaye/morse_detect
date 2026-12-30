@@ -175,28 +175,16 @@ class AnalysisPipeline {
     );
   }
 
-  /// Runs the analysis via [PlatformIo.runInBackground] and persists temporary
-  /// WAV clips for every detected block on native platforms.
+  /// Runs the analysis via [PlatformIo.runInBackground]. Generated WAV clips
+  /// stay in memory for playback across both web and native platforms so no
+  /// post-analysis temporary audio files are left on disk.
   Future<AnalysisResult> analyze({
     required AudioBuffer buffer,
     required AnalysisConfig config,
-  }) async {
-    final AnalysisResult computed = await PlatformIo.runInBackground(
+  }) {
+    return PlatformIo.runInBackground(
       () => runSync(buffer: buffer, config: config),
     );
-
-    final List<({String? surroundingPath, String? isolatedPath})> savedPaths =
-        <({String? surroundingPath, String? isolatedPath})>[];
-    for (final MorseBlockResult block in computed.effectiveBlocks) {
-      final ({String? surroundingPath, String? isolatedPath}) saved =
-          await PlatformIo.persistWavClips(
-        surroundingWavBytes: block.surroundingWavBytes,
-        isolatedWavBytes: block.isolatedWavBytes,
-      );
-      savedPaths.add(saved);
-    }
-
-    return computed.withBlockAudioPaths(savedPaths);
   }
 
   static MorseBlockResult _buildBlock({

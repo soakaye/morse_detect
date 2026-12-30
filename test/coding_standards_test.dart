@@ -160,10 +160,10 @@ class _FunctionLengthVisitor extends RecursiveAstVisitor<void> {
 /// Temporary baseline for pre-existing files over [TestConstants.maxFileLines].
 /// Entries may only shrink or be removed as files are decomposed.
 const Map<String, int> _legacyFileLineBaselines = <String, int>{
-  'lib/ui/controllers/analyze_controller.dart': 681,
+  'lib/ui/controllers/analyze_controller.dart': 665,
   'lib/ui/widgets/transmit_tab.dart': 653,
   'lib/ui/controllers/conversation_controller.dart': 593,
-  'lib/services/analysis_pipeline.dart': 581,
+  'lib/services/analysis_pipeline.dart': 569,
   'lib/ui/widgets/signal_charts_panel.dart': 554,
   'lib/ui/widgets/abbreviations_tab.dart': 540,
   'lib/services/morse/pulse_extractor.dart': 536,

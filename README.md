@@ -9,7 +9,7 @@ Supported target platforms: **Android**, **iOS**, **macOS**, **Windows**, **Linu
 ## Features (4-Tab Workbench)
 
 ### 1. Analyze
-- **Audio Input (Native Codecs Only — No FFmpeg)**: Local audio files, remote HTTPS audio URLs (plain HTTP permitted only for `localhost`, `127.0.0.1`, and `::1`; CORS required on web), YouTube media URLs (native builds; prefers MP4 containers on Apple/Windows), and debug-only demo samples. Unsupported extensions are rejected before reading file bytes, and temporary session directories are cleaned up automatically on startup and after loading.
+- **Audio Input (Native Codecs Only — No FFmpeg)**: Local audio files, remote HTTPS audio URLs (plain HTTP permitted only for `localhost`, `127.0.0.1`, and `::1`; CORS required on web), YouTube media URLs (native builds; prefers MP4 containers on Apple/Windows), and debug-only demo samples. Unsupported extensions are rejected before reading file bytes. Decode-time temporary files are deleted immediately in `finally`, generated playback clips stay in memory (`BytesSource`) across native and web builds, and temporary sessions are cleaned up both on app exit (`AppLifecycleListener.onExitRequested` / `onDetach` / `dispose`) and on startup as a crash safeguard.
   - **macOS / iOS / Windows**: `WAV`, `MP3`, `M4A`, `AAC`, `FLAC`
   - **Linux**: `WAV` (pure-Dart PCM 8/16/24/32-bit & 32-bit IEEE float decoder)
   - **Android / Web**: `WAV`, `MP3`, `M4A`, `AAC`, `OGG`, `FLAC`, `WebM`, `Opus`

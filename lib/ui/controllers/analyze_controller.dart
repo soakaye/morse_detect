@@ -473,18 +473,10 @@ class AnalyzeController extends ChangeNotifier {
       _notify();
     }
     try {
-      final String? path = block.surroundingWavPath;
-      if (path != null && !kIsWeb) {
-        await playbackService.playFile(
-          filePath: path,
-          track: PlaybackTrack.surrounding,
-        );
-      } else {
-        await playbackService.playBytes(
-          bytes: block.surroundingWavBytes,
-          track: PlaybackTrack.surrounding,
-        );
-      }
+      await playbackService.playBytes(
+        bytes: block.surroundingWavBytes,
+        track: PlaybackTrack.surrounding,
+      );
     } catch (error) {
       onShowMessage('${UiStrings.errorAudioPlaybackPrefix}$error');
     }
@@ -505,18 +497,10 @@ class AnalyzeController extends ChangeNotifier {
       _notify();
     }
     try {
-      final String? path = block.isolatedWavPath;
-      if (path != null && !kIsWeb) {
-        await playbackService.playFile(
-          filePath: path,
-          track: PlaybackTrack.isolated,
-        );
-      } else {
-        await playbackService.playBytes(
-          bytes: block.isolatedWavBytes,
-          track: PlaybackTrack.isolated,
-        );
-      }
+      await playbackService.playBytes(
+        bytes: block.isolatedWavBytes,
+        track: PlaybackTrack.isolated,
+      );
     } catch (error) {
       onShowMessage('${UiStrings.errorAudioPlaybackPrefix}$error');
     }

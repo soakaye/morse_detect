@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -97,21 +98,25 @@ class _HomeScreenState extends State<HomeScreen> {
   TransmitVisualState _txVisualState = TransmitVisualState.idle;
   StreamSubscription<PlaybackSnapshot>? _playbackSub;
   StreamSubscription<TransmitVisualState>? _txSub;
+  late final AppLifecycleListener _lifecycleListener;
 
   @override
   void initState() {
     super.initState();
     _initServices();
     _initControllers();
+    _lifecycleListener = AppLifecycleListener(
+      onExitRequested: () async {
+        await PlatformIo.cleanupTempSessions();
+        return AppExitResponse.exit;
+      },
+      onDetach: () => unawaited(PlatformIo.cleanupTempSessions()),
+    );
     _playbackSub = _playbackService.stream.listen((PlaybackSnapshot snap) {
-      if (mounted) {
-        setState(() => _playbackSnapshot = snap);
-      }
+      if (mounted) setState(() => _playbackSnapshot = snap);
     });
     _txSub = _transmitter.stream.listen((TransmitVisualState state) {
-      if (mounted) {
-        setState(() => _txVisualState = state);
-      }
+      if (mounted) setState(() => _txVisualState = state);
     });
     unawaited(PlatformIo.cleanupTempSessions());
     unawaited(_loadAbbreviations());
@@ -173,6 +178,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _lifecycleListener.dispose();
+    unawaited(PlatformIo.cleanupTempSessions());
     unawaited(_playbackSub?.cancel());
     unawaited(_txSub?.cancel());
     _analyzeController
@@ -182,18 +189,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ..removeListener(_onControllerChanged)
       ..dispose();
     unawaited(_transmitter.dispose());
-    if (_ownsMic) {
-      unawaited(_micRecorder.dispose());
-    }
-    if (_ownsTranslationService) {
-      unawaited(_translationService.dispose());
-    }
-    if (_ownsPlayback) {
-      unawaited(_playbackService.dispose());
-    }
-    if (_ownsLoader) {
-      _audioLoader.dispose();
-    }
+    if (_ownsMic) unawaited(_micRecorder.dispose());
+    if (_ownsTranslationService) unawaited(_translationService.dispose());
+    if (_ownsPlayback) unawaited(_playbackService.dispose());
+    if (_ownsLoader) _audioLoader.dispose();
     super.dispose();
   }
 
