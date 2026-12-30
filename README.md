@@ -2,6 +2,9 @@
 
 **Language**: English | [Japanese](README_ja.md)
 
+> [!IMPORTANT]
+> **Disclaimer**: This is just a casual hobby / for-fun project, **not** a serious or high-precision Morse code tool. Detection accuracy can be unreliable (especially on noisy audio or music). Do not rely on it for critical, emergency, or professional use. It is provided as-is, and **there are no plans for future updates or maintenance**.
+
 A standalone, cross-platform native application built with **Flutter (Dart)** for detecting, expanding, encoding, transmitting, and conversing in **International Morse** and **Japanese Wabun Morse**, with a bilingual **English / Japanese** UI.
 
 Supported target platforms: **Android**, **iOS**, **macOS**, **Windows**, **Linux**, and **Web**.
