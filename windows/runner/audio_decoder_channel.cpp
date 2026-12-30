@@ -126,8 +126,10 @@ std::optional<std::string> DecodeWithMediaFoundation(
       break;
     }
 
-    reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE);
-    reader->SetStreamSelection(MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE);
+    reader->SetStreamSelection(
+        static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+    reader->SetStreamSelection(
+        static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), TRUE);
 
     hr = MFCreateMediaType(&partial_type);
     if (FAILED(hr) || partial_type == nullptr) {
@@ -138,15 +140,16 @@ std::optional<std::string> DecodeWithMediaFoundation(
     partial_type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
     partial_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, kBitsPerSample16);
 
-    hr = reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM,
-                                     nullptr, partial_type);
+    hr = reader->SetCurrentMediaType(
+        static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr,
+        partial_type);
     if (FAILED(hr)) {
       error_message = std::string(kErrorMsgConfigurePcm);
       break;
     }
 
-    hr = reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM,
-                                     &actual_type);
+    hr = reader->GetCurrentMediaType(
+        static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), &actual_type);
     uint32_t sample_rate = kDefaultSampleRate;
     uint32_t channels = kMonoChannels;
     if (SUCCEEDED(hr) && actual_type != nullptr) {
@@ -192,8 +195,9 @@ std::optional<std::string> DecodeWithMediaFoundation(
       DWORD flags = 0;
       LONGLONG timestamp_hns = 0;
       IMFSample* sample = nullptr;
-      hr = reader->ReadSample(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr,
-                              &flags, &timestamp_hns, &sample);
+      hr = reader->ReadSample(
+          static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0, nullptr,
+          &flags, &timestamp_hns, &sample);
       if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) {
         if (sample != nullptr) {
           sample->Release();
