@@ -5,7 +5,7 @@ trigger: always_on
 
 # Modularity & Decomposition Rules
 
-To keep widgets, screens, and services readable, maintainable, and easy to review, every change under `lib/` (excluding `lib/constants/` data/constant tables) MUST follow these size and decomposition guidelines.
+See [AGENTS.md](../../AGENTS.md) for the full repository coding, security, and verification guidelines. To keep widgets, screens, and services readable, maintainable, and easy to review, every change under `lib/` (excluding `lib/constants/` data/constant tables) MUST follow these size and decomposition guidelines.
 
 ## Size Targets & Hard Limits
 

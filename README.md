@@ -1,8 +1,26 @@
 # Morse Signal Detector (`morse_detect`)
 
+**Language**: English | [Japanese](README_ja.md)
+
 A standalone, cross-platform native application built with **Flutter (Dart)** for detecting, expanding, encoding, transmitting, and conversing in **International Morse** and **Japanese Wabun Morse**, with a bilingual **English / Japanese** UI.
 
 Supported target platforms: **Android**, **iOS**, **macOS**, **Windows**, **Linux**, and **Web**.
+
+---
+
+## Screenshots
+
+| Analyze (Detected Blocks & Decoding) | Analyze (Waveform, Spectrogram & Envelope) |
+| :---: | :---: |
+| ![Analyze tab](docs/screenshots/en/01_analyze.png) | ![Signal charts](docs/screenshots/en/02_analyze_charts.png) |
+
+| Transmit (Auto-Abbreviate & CW Preview) | Conversation (QSO & File RX) |
+| :---: | :---: |
+| ![Transmit tab](docs/screenshots/en/03_transmit.png) | ![Conversation tab](docs/screenshots/en/04_conversation.png) |
+
+| Abbreviations (English & Wabun Dictionary) |
+| :---: |
+| ![Abbreviations tab](docs/screenshots/en/05_abbreviations.png) |
 
 ---
 
@@ -85,9 +103,7 @@ Key dependencies include `material_ui` (Material 3 UI & `GlobalMaterialLocalizat
 
 ## Coding Standards
 
-1. **English-Only Source & Documentation**: All identifiers, comments, error messages, tests, and documentation use English. Japanese characters are strictly isolated to `lib/constants/morse_tables.dart`, `lib/constants/abbreviation_defaults.dart`, and `lib/constants/ui_strings_ja.dart`.
-2. **Zero Non-Obvious Magic Literals**: Verified statically via `test/coding_standards_test.dart` using `package:analyzer`. Obvious small integers (`-1, 0, 1, 2, 3, 4, 8, 10, 16, 100`), unit doubles (`-1.0, 0.0, 0.5, 1.0, 2.0, 3.0, 100.0`), and short non-alphanumeric punctuation/separator strings (length <= 2) are permitted inline; all other constants live under `lib/constants/`.
-3. **Modular File & Function Sizes**: Documented in `.agents/rules/modularity.md` and enforced via `test/coding_standards_test.dart` (excluding `lib/constants/`). Target **<= 400 lines** per file (hard limit **500 lines**) and **<= 60 lines** per function/method/`build()` (hard limit **80 lines**). Pre-existing oversized files/functions are tracked in a shrinking baseline map so new bloat is prevented while refactoring proceeds incrementally.
+Project coding, modularity, security, and verification rules for contributors and AI coding agents are defined in [AGENTS.md](AGENTS.md) (and `.agents/rules/modularity.md`). Key requirements are enforced statically via `test/coding_standards_test.dart` (`package:analyzer`), including English-only source/`README.md`, named constants, and modular file/function size limits.
 
 ---
 
