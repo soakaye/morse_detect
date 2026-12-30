@@ -48,8 +48,6 @@ jobs:
           } else {
             "build_name=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
-          $isPrerelease = if ($tag -match '-') { 'true' } else { 'false' }
-          "prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Build Windows (x64) release
         shell: pwsh
@@ -61,30 +59,61 @@ jobs:
             flutter build windows --release --build-name="$buildName" --build-number="${{ github.run_number }}"
           }
 
-      - name: Package Windows release archive and checksum
+      - name: Build Windows (x64) installer (Inno Setup)
         id: package
         shell: pwsh
         run: |
           $tag = "${{ steps.version.outputs.tag }}"
-          $releaseDir = "build/windows/x64/runner/Release"
+          $buildName = "${{ steps.version.outputs.build_name }}"
+          $appVersion = if ([string]::IsNullOrWhiteSpace($buildName)) { $tag.TrimStart('v') } else { $buildName }
+          $releaseDir = (Resolve-Path "build/windows/x64/runner/Release").Path
           if (-not (Test-Path "$releaseDir/morse_detect.exe")) {
             throw "Expected executable not found at $releaseDir/morse_detect.exe"
           }
-          $zipName = "morse_detect-$tag-windows-x64.zip"
-          $checksumName = "$zipName.sha256"
-          Compress-Archive -Path "$releaseDir/*" -DestinationPath $zipName -Force
-          $hash = (Get-FileHash -Path $zipName -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $zipName" | Out-File -FilePath $checksumName -Encoding ascii -NoNewline
-          "zip_path=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "checksum_path=$checksumName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $defaultIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultIscc) {
+              $iscc = $defaultIscc
+            } else {
+              choco install innosetup -y --no-progress
+              if (Test-Path $defaultIscc) {
+                $iscc = $defaultIscc
+              } else {
+                $iscc = (Get-Command iscc.exe -ErrorAction Stop).Source
+              }
+            }
+          }
+
+          $outputDir = (New-Item -ItemType Directory -Force -Path "build/windows/installer").FullName
+          $baseName = "morse_detect-$tag-windows-x64-setup"
+          $installerName = "$baseName.exe"
+          $installerPath = Join-Path $outputDir $installerName
+          $checksumPath = "$installerPath.sha256"
+
+          & $iscc `
+            "/DAppVersion=$appVersion" `
+            "/DSourceDir=$releaseDir" `
+            "/DOutputDir=$outputDir" `
+            "/DOutputBaseFilename=$baseName" `
+            "windows/installer/morse_detect.iss"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $installerPath)) {
+            throw "Inno Setup failed to create installer at $installerPath"
+          }
+
+          $hash = (Get-FileHash -Path $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $installerName" | Out-File -FilePath $checksumPath -Encoding ascii -NoNewline
+          "installer_path=$installerPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "checksum_path=$checksumPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Morse Signal Detector ${{ steps.version.outputs.tag }}
-          prerelease: ${{ steps.version.outputs.prerelease }}
+          prerelease: true
           generate_release_notes: true
           files: |
-            ${{ steps.package.outputs.zip_path }}
+            ${{ steps.package.outputs.installer_path }}
             ${{ steps.package.outputs.checksum_path }}

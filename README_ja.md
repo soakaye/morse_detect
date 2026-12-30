@@ -84,7 +84,7 @@ flutter build web --release        # Web (JavaScript)
 flutter build web --wasm           # Web (WebAssembly)
 ```
 
-Windows (x64) 版の GitHub Release は `v*` タグの push（例: `v1.0.0`）をトリガーに [.github/workflows/release-windows.yml](.github/workflows/release-windows.yml) で自動ビルド・公開されます。
+Windows (x64) 版の GitHub Release インストーラ（Inno Setup `.exe`）は `v*` タグの push（例: `v1.0.0`）をトリガーに [.github/workflows/release-windows.yml](.github/workflows/release-windows.yml) で自動ビルド・公開されます。
 
 ---
 
