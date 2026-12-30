@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
+import '../constants/app_constants.dart';
 import '../constants/audio_constants.dart';
 import '../constants/translation_constants.dart';
 import '../constants/ui_strings.dart';
@@ -160,4 +161,13 @@ Future<void> writeAppDataTextImpl(String fileName, String content) async {
   } catch (_) {
     // Keep the in-memory copy when storage is unavailable or quota-limited.
   }
+}
+
+/// Opens an external HTTPS [url] in a new browser tab safely.
+void openExternalUrlImpl(String url) {
+  web.window.open(
+    url,
+    AppConstants.externalLinkTargetBlank,
+    AppConstants.externalLinkFeatures,
+  );
 }

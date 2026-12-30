@@ -30,6 +30,7 @@ import '../controllers/conversation_controller.dart';
 import '../theme/app_l10n.dart';
 import '../widgets/abbreviations_tab.dart';
 import '../widgets/analyze_tab.dart';
+import '../widgets/app_disclaimer_footer.dart';
 import '../widgets/conversation_tab.dart';
 import '../widgets/offline_models_dialog.dart';
 import '../widgets/transmit_tab.dart';
@@ -216,18 +217,23 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
-          body: isDesktop
-              ? Row(
-                  children: <Widget>[
-                    HomeNavigationRail(
-                      selectedIndex: _selectedTabIndex,
-                      onDestinationSelected: _handleTabChanged,
-                    ),
-                    const VerticalDivider(width: 1, thickness: 1),
-                    Expanded(child: _buildActiveTabBody(context)),
-                  ],
-                )
-              : _buildActiveTabBody(context),
+          body: Column(
+            children: <Widget>[
+              Expanded(
+                child: isDesktop
+                    ? Row(children: <Widget>[
+                        HomeNavigationRail(
+                          selectedIndex: _selectedTabIndex,
+                          onDestinationSelected: _handleTabChanged,
+                        ),
+                        const VerticalDivider(width: 1, thickness: 1),
+                        Expanded(child: _buildActiveTabBody(context)),
+                      ])
+                    : _buildActiveTabBody(context),
+              ),
+              const AppDisclaimerFooter(),
+            ],
+          ),
           bottomNavigationBar: isDesktop
               ? null
               : HomeNavigationBar(
@@ -436,16 +442,13 @@ class _HomeScreenState extends State<HomeScreen> {
       type: FileType.custom,
       allowedExtensions: const <String>[AudioConstants.jsonExtension],
     );
-    if (picked.isEmpty) {
-      return;
-    }
+    if (picked.isEmpty) return;
     try {
       final Uint8List bytes = await picked.first.readAsBytes();
-      final int importedCount =
-          await _abbreviationRepo.importJson(utf8.decode(bytes));
+      final int count = await _abbreviationRepo.importJson(utf8.decode(bytes));
       if (mounted) {
         setState(() {});
-        _showMessage('${UiStrings.abbrevImportedPrefix}$importedCount');
+        _showMessage('${UiStrings.abbrevImportedPrefix}$count');
       }
     } catch (error) {
       _showMessage(AnalyzeController.formatError(error));
@@ -470,14 +473,10 @@ class _HomeScreenState extends State<HomeScreen> {
     required String dialogTitle,
   }) async {
     final Uri? savedUri = await FilePicker.saveFile(
-      dialogTitle: dialogTitle,
-      fileName: fileName,
-      bytes: bytes,
-      mimeType: mimeType,
+      dialogTitle: dialogTitle, fileName: fileName,
+      bytes: bytes, mimeType: mimeType,
     );
-    if (savedUri != null) {
-      _showMessage('${UiStrings.audioExportedPrefix}${savedUri.toString()}');
-    }
+    if (savedUri != null) _showMessage('${UiStrings.audioExportedPrefix}$savedUri');
   }
 
   void _handleCopyText(String text) {

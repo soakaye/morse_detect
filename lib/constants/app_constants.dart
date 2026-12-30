@@ -85,4 +85,9 @@ abstract final class AppConstants {
 
   /// Monospace font family name.
   static const String monospaceFontFamily = 'monospace';
+
+  /// Repository URL and browser window flags for the web footer link.
+  static const String githubRepoUrl = 'https://github.com/soakaye/morse_detect';
+  static const String externalLinkTargetBlank = '_blank';
+  static const String externalLinkFeatures = 'noopener,noreferrer';
 }

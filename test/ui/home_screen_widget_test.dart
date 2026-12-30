@@ -29,6 +29,7 @@ import 'package:morse_detect/services/translation/mlkit_translator_bridge.dart';
 import 'package:morse_detect/services/translation/translation_settings_repository.dart';
 import 'package:morse_detect/ui/screens/home_screen.dart';
 import 'package:morse_detect/ui/theme/app_theme.dart';
+import 'package:morse_detect/ui/widgets/app_disclaimer_footer.dart';
 import 'package:morse_detect/ui/widgets/conversation_tab.dart';
 import 'package:morse_detect/ui/widgets/detected_blocks_panel.dart';
 import 'package:morse_detect/ui/widgets/input_source_panel.dart';
@@ -1206,6 +1207,38 @@ void main() {
       expect(requestedEnd!, greaterThan(requestedStart!));
       expect(requestedStart!, greaterThanOrEqualTo(block.plotData.windowStartSec));
       expect(requestedEnd!, lessThanOrEqualTo(block.plotData.windowEndSec));
+    });
+
+    testWidgets(
+        'AppDisclaimerFooter displays hobby notice and gates GitHub link to web flag',
+        (WidgetTester tester) async {
+      bool opened = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: const Scaffold(
+            body: AppDisclaimerFooter(showGithubLink: false),
+          ),
+        ),
+      );
+      expect(find.text(UiStrings.hobbyDisclaimerText), findsOneWidget);
+      expect(find.text(UiStrings.githubLinkLabel), findsNothing);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: Scaffold(
+            body: AppDisclaimerFooter(
+              showGithubLink: true,
+              onOpenGithub: () => opened = true,
+            ),
+          ),
+        ),
+      );
+      expect(find.text(UiStrings.hobbyDisclaimerText), findsOneWidget);
+      expect(find.text(UiStrings.githubLinkLabel), findsOneWidget);
+      await tester.tap(find.text(UiStrings.githubLinkLabel));
+      expect(opened, isTrue);
     });
   });
 }

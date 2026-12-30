@@ -82,4 +82,7 @@ abstract final class PlatformIo {
   /// Writes UTF-8 [content] to persistent app-data storage under [fileName].
   static Future<void> writeAppDataText(String fileName, String content) =>
       impl.writeAppDataTextImpl(fileName, content);
+
+  /// Opens an external URL in a new tab on web builds (no-op on native).
+  static void openExternalUrl(String url) => impl.openExternalUrlImpl(url);
 }

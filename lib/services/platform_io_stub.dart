@@ -74,3 +74,6 @@ Future<String?> readAppDataTextImpl(String fileName) async {
 Future<void> writeAppDataTextImpl(String fileName, String content) async {
   _webAppDataStore[fileName] = content;
 }
+
+/// No-op on fallback runtimes without a browser window.
+void openExternalUrlImpl(String url) {}

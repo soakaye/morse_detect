@@ -216,3 +216,6 @@ Future<void> writeAppDataTextImpl(String fileName, String content) async {
   final File file = File(p.join(docsDir.path, fileName));
   await file.writeAsString(content, flush: true);
 }
+
+/// No-op on native builds (GitHub link footer is shown on web builds only).
+void openExternalUrlImpl(String url) {}

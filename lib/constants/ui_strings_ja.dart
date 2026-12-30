@@ -194,6 +194,10 @@ abstract final class UiStringsJa {
     UiStrings.resetConfirmButton: '初期化する',
     UiStrings.undoButton: '元に戻す',
     UiStrings.deletedAbbrevPrefix: '削除しました: ',
+    UiStrings.hobbyDisclaimerText:
+        '遊び・趣味のソフトです（高精度ツールではありません）。更新予定はありません。',
+    UiStrings.githubLinkLabel: 'GitHub',
+    UiStrings.githubLinkTooltip: 'GitHub リポジトリを開く',
     UiStrings.addAbbreviationTitle: '略語を追加',
     UiStrings.editAbbreviationTitle: '略語を編集',
     UiStrings.abbrevCodeLabel: 'コード',

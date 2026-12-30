@@ -447,4 +447,8 @@ abstract final class UiStrings {
       'Drag chart to select a range and re-analyze';
   static const String undoButton = 'Undo';
   static const String deletedAbbrevPrefix = 'Deleted: ';
+  static const String hobbyDisclaimerText =
+      'Hobby project for fun — not a high-precision tool. No future updates planned.';
+  static const String githubLinkLabel = 'GitHub';
+  static const String githubLinkTooltip = 'Open GitHub repository';
 }
